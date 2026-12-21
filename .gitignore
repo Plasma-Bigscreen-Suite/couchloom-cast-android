@@ -1,0 +1,32 @@
+# Gradle, Kotlin and Android build outputs
+.gradle/
+.kotlin/
+build/
+captures/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.ap_
+*.dex
+/release/
+
+# Local machine settings and signing keys (never commit a key)
+local.properties
+*.keystore
+*.jks
+*.p12
+
+# Roborazzi comparison output (recorded screens live in docs/screens)
+*_compare.png
+*_actual.png
+
+# Python tooling (tools/compare_screens.py)
+__pycache__/
+.venv/
+
+# Editors and systems
+.idea/
+*.iml
+.vscode/
+.DS_Store
