@@ -1,0 +1,83 @@
+package io.github.plasmabigscreensuite.couchloomcast.platform
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.core.content.IntentCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import io.github.plasmabigscreensuite.couchloomcast.MainActivity
+import io.github.plasmabigscreensuite.couchloomcast.R
+import io.github.plasmabigscreensuite.couchloomcast.core.ShareInput
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
+
+/** Turns an ACTION_SEND / ACTION_SEND_MULTIPLE intent into a platform-free [ShareInput]. */
+object ShareIntents {
+    fun read(intent: Intent): ShareInput? {
+        val action = intent.action ?: return null
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+        val uris = LinkedHashSet<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
+        } else {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
+        }
+        // ClipData carries the same streams with their temporary read grants.
+        intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris += it } }
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        return ShareInput(
+            action = action,
+            mimeType = intent.type,
+            text = text,
+            subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            items = uris.map { SharedItem(it.toString(), null, null, null) },
+        )
+    }
+
+    fun withTypes(context: Context, input: ShareInput): ShareInput =
+        input.copy(items = input.items.map { it.copy(mimeType = it.mimeType ?: runCatching { context.contentResolver.getType(Uri.parse(it.uri)) }.getOrNull()) })
+}
+
+/** Pinned and sharing shortcuts: remote, link sender and the preferred room. */
+object Shortcuts {
+    const val SHARE_CATEGORY = "io.github.plasmabigscreensuite.couchloomcast.category.SHARE_TARGET"
+
+    fun canPin(context: Context) = ShortcutManagerCompat.isRequestPinShortcutSupported(context)
+
+    private fun open(context: Context, action: String, tvId: String? = null) =
+        Intent(context, MainActivity::class.java).setAction(action).apply { tvId?.let { putExtra(MainActivity.EXTRA_TV_ID, it) } }
+
+    fun pinRemote(context: Context) = ShortcutManagerCompat.requestPinShortcut(context,
+        ShortcutInfoCompat.Builder(context, "pin-remote").setShortLabel("Remote").setLongLabel("Couchloom Cast remote")
+            .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_remote))
+            .setIntent(open(context, MainActivity.ACTION_OPEN_REMOTE)).build(), null)
+
+    fun pinLink(context: Context) = ShortcutManagerCompat.requestPinShortcut(context,
+        ShortcutInfoCompat.Builder(context, "pin-link").setShortLabel("Send a link").setLongLabel("Send a link to your TV")
+            .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_link))
+            .setIntent(open(context, MainActivity.ACTION_SEND_LINK)).build(), null)
+
+    fun pinRoom(context: Context, tv: PairedTv) = ShortcutManagerCompat.requestPinShortcut(context, room(context, tv), null)
+
+    private fun room(context: Context, tv: PairedTv) =
+        ShortcutInfoCompat.Builder(context, "room-${tv.tvId}").setShortLabel(tv.name.take(24)).setLongLabel("Cast to ${tv.name}")
+            .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_tv))
+            .setIntent(open(context, MainActivity.ACTION_OPEN_ROOM, tv.tvId))
+            .setCategories(setOf(SHARE_CATEGORY))
+            .setLongLived(true)
+            .build()
+
+    /** Sharing shortcut so the preferred TV can appear as a direct target in the Sharesheet. */
+    fun publishPreferred(context: Context, tvs: List<PairedTv>) {
+        val pref = tvs.firstOrNull { it.preferred && !it.revoked && !it.identityChanged }
+        runCatching {
+            ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+            if (pref != null) ShortcutManagerCompat.pushDynamicShortcut(context, room(context, pref))
+        }
+    }
+
+}

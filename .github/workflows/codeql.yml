@@ -1,0 +1,34 @@
+# .github/workflows/codeql.yml: CodeQL advanced setup. Default setup must stay off: turning it on
+# disables this workflow and blocks its uploads. scripts/setup_repo.py OWNER/REPO --codeql advanced
+# turns it off (use that flag on every run of the script for this repository).
+#
+# Only the workflows are analysed for now. The app is Kotlin 2.5.0, and CodeQL (2.27.6) analyses
+# Kotlin below 2.4.30 only: a java-kotlin job would fail on every run, and build mode none skips
+# Kotlin sources altogether. Add "java-kotlin" (with build-command: ./gradlew :app:assembleDebug
+# and android-sdk-packages: platforms;android-37.2 build-tools;37.0.0) once CodeQL supports the
+# Kotlin version in gradle/libs.versions.toml.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/codeql.yml@latest
+    with:
+      languages: '["actions"]'

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="remote"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_remote"
+        android:shortcutShortLabel="@string/shortcut_remote_short"
+        android:shortcutLongLabel="@string/shortcut_remote_long">
+        <intent
+            android:action="io.github.plasmabigscreensuite.couchloomcast.OPEN_REMOTE"
+            android:targetPackage="io.github.plasmabigscreensuite.couchloomcast"
+            android:targetClass="io.github.plasmabigscreensuite.couchloomcast.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send_link"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_link"
+        android:shortcutShortLabel="@string/shortcut_link_short"
+        android:shortcutLongLabel="@string/shortcut_link_long">
+        <intent
+            android:action="io.github.plasmabigscreensuite.couchloomcast.SEND_LINK"
+            android:targetPackage="io.github.plasmabigscreensuite.couchloomcast"
+            android:targetClass="io.github.plasmabigscreensuite.couchloomcast.MainActivity" />
+    </shortcut>
+    <!-- Direct share: the preferred TV is published as a sharing shortcut in this category. -->
+    <share-target android:targetClass="io.github.plasmabigscreensuite.couchloomcast.MainActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <category android:name="io.github.plasmabigscreensuite.couchloomcast.category.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

@@ -1,0 +1,130 @@
+package io.github.plasmabigscreensuite.couchloomcast.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CommandReconcilerTest {
+    private val tv = "5a1e7c1e-0000-4000-8000-00000000c457"
+    private val cmd = OutgoingCommand(
+        CommandBody(commandId = "c-1", tvId = tv, previewId = "pv", action = "play_now", startTime = 734.0), "Living Room TV", "Alpine Light",
+        phase = OutgoingCommand.Phase.UNCERTAIN,
+    )
+
+    @Test fun knownResultIsAdoptedNeverResent() {
+        val r = CommandReconciler.reconcile(cmd, tv, LookupOutcome.Found(CommandResult("c-1", Status.PLAYING)))
+        val out = CommandReconciler.apply(cmd, r)
+        assertEquals(OutgoingCommand.Phase.CONFIRMED, out.phase)
+        assertEquals(Status.PLAYING, out.result!!.status)
+        assertFalse(CommandReconciler.mayResend(out, tv))
+    }
+
+    @Test fun notFoundAsksBeforeResendingWithSameId() {
+        val out = CommandReconciler.apply(cmd, CommandReconciler.reconcile(cmd, tv, LookupOutcome.NotFound))
+        assertEquals(OutgoingCommand.Phase.NOT_RECEIVED, out.phase)
+        assertTrue(CommandReconciler.mayResend(out, tv))
+        assertEquals("c-1", out.commandId)
+    }
+
+    @Test fun unreachableStaysUncertain() {
+        assertEquals(Reconciliation.StillUncertain, CommandReconciler.reconcile(cmd, tv, LookupOutcome.Unreachable))
+        assertFalse(CommandReconciler.mayResend(cmd, tv))
+    }
+
+    @Test fun otherTvIsNeverTargetedSilently() {
+        val other = "5a1e7c1e-0000-4000-8000-0000000000b2"
+        val r = CommandReconciler.reconcile(cmd, other, LookupOutcome.NotFound)
+        assertTrue(r is Reconciliation.WrongTv)
+        val notReceived = cmd.copy(phase = OutgoingCommand.Phase.NOT_RECEIVED)
+        assertFalse(CommandReconciler.mayResend(notReceived, other))
+    }
+
+    @Test fun mismatchedIdInLookupIsIgnored() {
+        assertEquals(Reconciliation.StillUncertain, CommandReconciler.reconcile(cmd, tv, LookupOutcome.Found(CommandResult("c-2", Status.PLAYING))))
+    }
+
+    @Test fun retargetMakesANewCommand() {
+        val moved = CommandReconciler.retarget(cmd, "tv-b", "Bedroom TV", "pv-b")
+        assertNotEquals(cmd.commandId, moved.commandId)
+        assertEquals("tv-b", moved.body.tvId)
+        assertNull(moved.result)
+    }
+
+    @Test fun eventsFoldDistinctStatuses() {
+        var c = cmd.copy(phase = OutgoingCommand.Phase.CONFIRMED, result = CommandResult("c-1", Status.OPENING))
+        c = CommandReconciler.onEvent(c, "c-1", Status.READY, Detail("stremio_details", "Choose a source"))
+        assertEquals(Status.READY, c.result!!.status)
+        c = CommandReconciler.onEvent(c, "c-other", Status.FAILED, null)
+        assertEquals(Status.READY, c.result!!.status)
+    }
+
+    @Test fun labelsFollowPermissions() {
+        val all = listOf("play_now", "ask", "queue")
+        assertEquals("Play now", ActionLabels.primary(all, "play_now")!!.label)
+        assertEquals("Ask on TV", ActionLabels.primary(all, "ask")!!.label)
+        assertNull(ActionLabels.primary(all, "queue_only"))
+        assertTrue(ActionLabels.canQueue(all, "queue_only"))
+        assertNull(ActionLabels.primary(all, "block"))
+        assertFalse(ActionLabels.canQueue(all, "block"))
+        assertEquals("Ask on TV", ActionLabels.primary(listOf("ask", "queue"), "play_now")!!.label) // receiver did not offer play_now
+    }
+}
+
+class QueueSyncTest {
+    private fun item(id: String, can: List<String> = listOf("move", "remove")) = QueueItem(id, media = Media("youtube_video", title = id), can = can)
+    private val server = listOf(item("violet"), item("coast"), item("blue"))
+
+    @Test fun moveOps() {
+        assertEquals(listOf("coast", "violet", "blue"), QueueOps.move(server, "coast", "violet").map { it.itemId })
+        assertEquals(listOf("coast", "blue", "violet"), QueueOps.move(server, "violet", null).map { it.itemId })
+        assertEquals("violet", QueueOps.beforeForMoveUp(server, "coast")!!.before)
+        assertNull(QueueOps.beforeForMoveUp(server, "violet"))
+        assertEquals("blue", QueueOps.beforeForMoveDown(server, "violet")!!.before)
+        assertNull(QueueOps.beforeForMoveDown(server, "coast")!!.before) // to the end
+        assertNull(QueueOps.beforeForMoveDown(server, "blue"))
+        assertEquals("violet", QueueOps.beforeForIndex(server, "blue", 0)!!.before)
+        assertNull(QueueOps.beforeForIndex(server, "violet", 2)!!.before)
+    }
+
+    @Test fun optimisticMoveThenAccepted() {
+        val v = QueueView(server, 412).beginMove("coast", "violet")!!
+        assertEquals(listOf("coast", "violet", "blue"), v.items.map { it.itemId })
+        assertEquals(412L, v.pending!!.baseRevision)
+        assertNull(v.beginMove("blue", "violet")) // one move in flight at a time
+        val done = v.accepted(QueueOps.move(server, "coast", "violet"), 413)
+        assertFalse(done.isPending)
+        assertEquals(413L, done.revision)
+    }
+
+    @Test fun conflictAdoptsTheTvsLatest() {
+        val v = QueueView(server, 412).beginMove("coast", "violet")!!
+        val latest = listOf(item("blue"), item("violet"), item("coast"), item("new"))
+        val c = v.conflicted(latest, 415)
+        assertEquals(listOf("blue", "violet", "coast", "new"), c.items.map { it.itemId })
+        assertNotNull(c.notice)
+        assertFalse(c.isPending)
+    }
+
+    @Test fun vanishedItemDropsPendingMove() {
+        val v = QueueView(server, 412).beginMove("coast", "violet")!!
+        val after = v.onServer(listOf(item("violet"), item("blue")), 413)
+        assertFalse(after.isPending)
+        assertNotNull(after.notice)
+    }
+
+    @Test fun staleEventsIgnored() {
+        val v = QueueView(server, 412)
+        assertEquals(v, v.onServer(emptyList(), 400))
+    }
+
+    @Test fun guestsCannotMoveOthers() {
+        val v = QueueView(listOf(item("violet", can = emptyList()), item("coast")), 1)
+        assertNull(v.beginMove("violet", null))
+        assertNull(v.beginMove("coast", "nope"))
+        assertNull(v.beginMove("violet", "violet"))
+    }
+}
