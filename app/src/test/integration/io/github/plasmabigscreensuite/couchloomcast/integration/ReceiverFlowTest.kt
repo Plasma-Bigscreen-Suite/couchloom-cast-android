@@ -92,7 +92,8 @@ class ReceiverFlowTest {
         eventually("the cast to be confirmed") { ui.commands.singleOrNull()?.phase == OutgoingCommand.Phase.CONFIRMED }
         eventually("the queue event") { ui.queue!!.items.size == 2 }
         assertEquals("Alpine Light", ui.queue!!.items.last().media.title)
-        assertEquals(tv.revision, ui.snapshot!!.revision)
+        // The queue and command events arrive in order; the phone ends at the TV's revision.
+        eventually("the phone to reach the TV's revision") { ui.snapshot!!.revision == tv.revision }
 
         // The link fails while the next cast is sent: the TV queues it but the phone hears nothing. After reconnecting it asks and adopts it.
         tv.linkDown = true
