@@ -497,8 +497,8 @@ fun PhotoControlsScreen(
                     var total = 0f
                     detectHorizontalDragGestures(onDragEnd = {
                         if (total < -80) onControl("next", null) else if (total > 80) onControl("previous", null); total = 0f
-                    }) { _, d -> total += d }
-                }
+                    // The detector only ends by cancellation, so the block closes on its last line.
+                    }) { _, d -> total += d } }
                 .semantics {
                     contentDescription = "Photo ${idx + 1} of ${items.size}" + (current?.location?.takeIf { showLocation }?.let { ", $it" } ?: "")
                     customActions = listOf(

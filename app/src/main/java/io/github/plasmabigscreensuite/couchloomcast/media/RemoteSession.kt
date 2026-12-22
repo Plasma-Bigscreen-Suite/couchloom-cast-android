@@ -29,8 +29,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.onEach
 import java.time.Instant
 
 /** What the phone may publish about the TV's playback, after privacy rules. */
@@ -167,18 +168,16 @@ class RemoteSessionService : MediaSessionService() {
         session = MediaSession.Builder(this, p).setSessionActivity(open).setId("couchloom-remote").build()
         setMediaNotificationProvider(PrivacyNotificationProvider(this) { controller.ui.value.settings.lockScreenDetails })
         controller.acquire(); holding = true
-        scope.launch {
-            controller.ui.map { u ->
-                val np = u.snapshot?.nowPlaying
-                val ok = RemoteSessionPolicy.allowed(np, u.settings.mediaControls, u.settings.privateSession || (u.snapshot?.you?.privateSession == true),
-                    u.connection == io.github.plasmabigscreensuite.couchloomcast.app.Connection.Online)
-                if (ok) Triple(np, u.activeTv?.name ?: "", np?.media?.artwork) else null
-            }.distinctUntilChanged().collect { t ->
-                if (t == null) { teardown(); return@collect }
-                val art = t.third?.let { runCatching { app.artworkBytes(it) }.getOrNull() }
-                p.update(RemoteMeta(t.first!!, t.second, art))
-            }
-        }
+        controller.ui.map { u ->
+            val np = u.snapshot?.nowPlaying
+            val ok = RemoteSessionPolicy.allowed(np, u.settings.mediaControls, u.settings.privateSession || (u.snapshot?.you?.privateSession == true),
+                u.connection == io.github.plasmabigscreensuite.couchloomcast.app.Connection.Online)
+            if (ok) Triple(np, u.activeTv?.name ?: "", np?.media?.artwork) else null
+        }.distinctUntilChanged().onEach { t ->
+            if (t == null) { teardown(); return@onEach }
+            val art = t.third?.let { runCatching { app.artworkBytes(it) }.getOrNull() }
+            p.update(RemoteMeta(t.first!!, t.second, art))
+        }.launchIn(scope)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

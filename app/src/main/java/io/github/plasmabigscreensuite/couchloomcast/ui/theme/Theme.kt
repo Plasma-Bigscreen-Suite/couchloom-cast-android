@@ -1,6 +1,5 @@
 package io.github.plasmabigscreensuite.couchloomcast.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -8,7 +7,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -96,13 +94,9 @@ val CcTypography = Typography(
 
 val SectionLabel = TextStyle(fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
 
-/** Reduced motion: system animator scale 0 or the accessibility setting. */
-val LocalReducedMotion = staticCompositionLocalOf { false }
-
 @Composable
 fun CouchloomTheme(content: @Composable () -> Unit) {
-    // The app is dark by design (TV companion); system dark mode is not required.
-    @Suppress("UNUSED_VARIABLE") val dark = isSystemInDarkTheme()
+    // The app is dark by design (TV companion); system dark mode is not followed.
     MaterialTheme(colorScheme = scheme, typography = CcTypography) {
         // Screens draw their own backgrounds rather than a Surface, so text needs the light content colour here.
         CompositionLocalProvider(LocalContentColor provides Cc.Text, content = content)

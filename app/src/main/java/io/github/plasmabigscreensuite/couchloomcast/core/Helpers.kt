@@ -72,18 +72,6 @@ object Sizes {
     }
 }
 
-/** Chunk plan for `PUT /api/v1/transfers/{id}?offset=n`. */
-object Chunks {
-    fun plan(size: Long, chunk: Long): List<LongRange> {
-        require(chunk > 0) { "chunk must be positive" }
-        if (size <= 0) return emptyList()
-        return generateSequence(0L) { it + chunk }.takeWhile { it < size }
-            .map { it until minOf(it + chunk, size) }.toList()
-    }
-
-    fun percent(sent: Long, size: Long): Int = if (size <= 0) 0 else ((sent * 100) / size).toInt().coerceIn(0, 100)
-}
-
 /** P13 rules: a single photo is sent alone; live follow only for the whole album; count-aware labels. */
 object ImmichSelection {
     data class Plan(
@@ -105,8 +93,4 @@ object ImmichSelection {
         }
         return Plan(chosen, 0, liveAllowed = whole, label = "Show ${chosen.size} $noun on TV")
     }
-}
-
-object Durations {
-    fun short(seconds: Double?): String = if (seconds == null) "" else StartTime.format(seconds)
 }

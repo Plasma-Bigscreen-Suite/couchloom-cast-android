@@ -436,11 +436,6 @@ fun BottomBar(current: Dest, onSelect: (Dest) -> Unit, bottomInset: Dp = 0.dp) {
     }
 }
 
-/** Gives screenshots and devices the same layout: content between the status bar and the gesture area. */
-@Composable
-fun ProvideInsets(insets: PaddingValues?, content: @Composable () -> Unit) =
-    CompositionLocalProvider(LocalFakeInsets provides insets, content = content)
-
 // ---- slider ---------------------------------------------------------------------------------------------------
 
 /**

@@ -1,14 +1,12 @@
 package io.github.plasmabigscreensuite.couchloomcast.qr
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -30,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -54,6 +54,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.components.SecondaryButto
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.TitleBar
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
 import java.util.EnumMap
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -115,30 +116,29 @@ fun QrScanScreen(onResult: (String) -> Unit, onEnterCode: () -> Unit, onClose: (
     }
 }
 
+/** The back camera, bound to the scan screen's lifecycle. Only a device has one; tests feed frames. */
+interface QrCamera {
+    fun start(context: Context, owner: LifecycleOwner, view: PreviewView, executor: Executor, analyzer: ImageAnalysis.Analyzer)
+    fun stop(context: Context)
+}
+
+val LocalQrCamera = staticCompositionLocalOf<QrCamera> { CameraXQrCamera }
+
 @Composable
 private fun CameraPreview(onResult: (String) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val camera = LocalQrCamera.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val main = remember { ContextCompat.getMainExecutor(context) }
     Box(modifier) {
         AndroidView(factory = { ctx ->
-            val view = PreviewView(ctx)
-            val future = ProcessCameraProvider.getInstance(ctx)
-            future.addListener({
-                val provider = future.get()
-                val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analysis.setAnalyzer(executor, QrAnalyzer { text -> main.execute { onResult(text) } })
-                provider.unbindAll()
-                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            }, main)
-            view
+            PreviewView(ctx).also { view -> camera.start(ctx, owner, view, executor, QrAnalyzer { text -> main.execute { onResult(text) } }) }
         }, modifier = Modifier.fillMaxSize())
     }
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            camera.stop(context)
             executor.shutdown()
         }
     }

@@ -104,8 +104,6 @@ class TvStore(private val prefs: SharedPreferences, private val sealer: TokenSea
 
     fun markRevoked(tvId: String) = update(tvId) { it.copy(revoked = true) }
 
-    fun updateAddress(tvId: String, host: String, port: Int) = update(tvId) { it.copy(host = host, port = port) }
-
     companion object { private const val KEY = "paired_tvs_v1" }
 }
 

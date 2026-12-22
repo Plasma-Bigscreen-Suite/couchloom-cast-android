@@ -26,11 +26,11 @@ import io.github.plasmabigscreensuite.couchloomcast.core.SnapshotReducer
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
-import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
+import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
-import io.github.plasmabigscreensuite.couchloomcast.net.EventStream
 import io.github.plasmabigscreensuite.couchloomcast.net.PinMismatchException
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
+import io.github.plasmabigscreensuite.couchloomcast.net.staleRevision
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.store.Settings
 import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
@@ -46,7 +46,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -69,7 +68,7 @@ class AppController(
     private val settings: Settings,
     private val reader: SourceReader,
     private val deviceName: () -> String,
-    private val apiFactory: (Endpoint, (String) -> Unit) -> CastApi = { e, seen -> CastApi(e, seen) },
+    private val apiFactory: (Endpoint, (String) -> Unit) -> ReceiverApi,
 ) {
     private val _ui = MutableStateFlow(AppUi(tvs = store.tvs.value, settings = settings.values.value,
         activeTvId = (store.tvs.value.firstOrNull { it.preferred } ?: store.tvs.value.firstOrNull())?.tvId))
@@ -81,11 +80,11 @@ class AppController(
 
     private var socketJob: Job? = null
     private var socket: WebSocket? = null
-    private var api: CastApi? = null
+    private var api: ReceiverApi? = null
     private var holders = 0
     private var idleJob: Job? = null
     private var pairJob: Job? = null
-    private var pairApi: CastApi? = null
+    private var pairApi: ReceiverApi? = null
     private var transferJob: Job? = null
 
     init {
@@ -133,11 +132,12 @@ class AppController(
         socketJob?.cancel()
         socketJob = scope.launch {
             var backoff = 1_000L
-            while (isActive) {
+            // Ends only by cancellation (disconnect, revocation or a changed identity).
+            while (true) {
                 _ui.update { it.copy(connection = Connection.Connecting) }
                 var closedReason = "The TV didn’t answer."
                 try {
-                    EventStream(a).open().collect { msg -> onStream(tv, a, msg); if (msg is StreamMessage.SnapshotMsg) backoff = 1_000L
+                    a.events().collect { msg -> onStream(tv, a, msg); if (msg is StreamMessage.SnapshotMsg) backoff = 1_000L
                         if (msg is StreamMessage.Closed) closedReason = describe(msg) }
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { closedReason = e.message ?: closedReason }
                 socket = null
@@ -167,7 +167,7 @@ class AppController(
         return false
     }
 
-    private suspend fun onStream(tv: PairedTv, a: CastApi, msg: StreamMessage) {
+    private suspend fun onStream(tv: PairedTv, a: ReceiverApi, msg: StreamMessage) {
         when (msg) {
             is StreamMessage.Opened -> socket = msg.socket
             is StreamMessage.SnapshotMsg -> adoptSnapshot(tv, a, msg.snapshot)
@@ -203,7 +203,7 @@ class AppController(
         socketJob?.cancel()
     }
 
-    private suspend fun adoptSnapshot(tv: PairedTv, a: CastApi, snap: Snapshot) {
+    private suspend fun adoptSnapshot(tv: PairedTv, a: ReceiverApi, snap: Snapshot) {
         if (snap.tv.id != tv.tvId) {
             // A different receiver answered at this address with the pinned key: refuse to treat it as this TV.
             store.markIdentityChanged(tv.tvId)
@@ -237,7 +237,7 @@ class AppController(
     }
 
     /** After every fresh snapshot: ask the TV about anything we are unsure of. Never resend here. */
-    private suspend fun reconcile(tv: PairedTv, a: CastApi) {
+    private suspend fun reconcile(tv: PairedTv, a: ReceiverApi) {
         val unsure = _ui.value.commands.filter { it.phase == OutgoingCommand.Phase.UNCERTAIN }
         for (cmd in unsure) {
             val lookup = try {
@@ -250,8 +250,6 @@ class AppController(
             if (r is Reconciliation.Known) notice("Your cast reached ${tv.name}.")
         }
     }
-
-    fun dismissCommand(commandId: String) = _ui.update { u -> u.copy(commands = u.commands.filter { it.commandId != commandId }) }
 
     // ---- sharing and preview ---------------------------------------------------------------------
 
@@ -305,7 +303,6 @@ class AppController(
 
     fun setPreviewPlayer(id: String, remember: Boolean) = _ui.update { u -> u.copy(preview = u.preview?.copy(player = id, rememberPlayer = remember)) }
     fun setStartTimeOn(on: Boolean) = _ui.update { u -> u.copy(preview = u.preview?.copy(startTimeOn = on)) }
-    fun setCandidate(i: Int) = _ui.update { u -> u.copy(preview = u.preview?.copy(candidate = i)) }
     fun closePreview() = _ui.update { it.copy(preview = null) }
 
     /** Sends the previewed item. The TV is the one shown on P08; nothing goes elsewhere silently. */
@@ -366,7 +363,7 @@ class AppController(
             } catch (e: ApiException) {
                 if (e.code == "stale_revision") {
                     // The TV's latest order wins; it comes with the revision it belongs to.
-                    val stale = a.staleRevision(e)
+                    val stale = e.staleRevision()
                     val latest = stale?.queue ?: runCatching { a.state().queue }.getOrNull()
                     val rev = stale?.revision ?: stale?.queue?.revision
                     _ui.update { u -> u.copy(queue = u.queue?.conflicted(latest?.items ?: u.queue.server, rev ?: u.queue.revision)) }
@@ -381,8 +378,6 @@ class AppController(
     fun moveDown(itemId: String) { val items = _ui.value.queue?.items ?: return; QueueOps.beforeForMoveDown(items, itemId)?.let { moveQueueItem(itemId, it.before) } }
     fun removeQueueItem(itemId: String) = apiCall { it.queueRemove(itemId) }
     fun retryQueueItem(itemId: String) = apiCall { it.queueRetry(itemId) }
-    fun skip() = apiCall { it.queueSkip() }
-    fun clearQueue() = apiCall { it.queueClear() }
 
     // ---- control and remote --------------------------------------------------------------------------
 
@@ -443,7 +438,7 @@ class AppController(
         }
     }
 
-    private suspend fun refreshHistory(a: CastApi) {
+    private suspend fun refreshHistory(a: ReceiverApi) {
         val r = a.history()
         _ui.update { it.copy(history = HistoryUi(r.enabled, r.items, loaded = true)) }
     }
@@ -553,8 +548,6 @@ class AppController(
                 }
                 is TransferUploader.Result.Failed ->
                     _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.FAILED, message = result.message)) }
-                TransferUploader.Result.Canceled ->
-                    _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.CANCELED)) }
             }
         }
     }
@@ -635,7 +628,6 @@ class AppController(
                     reducePairing(PairingEvent.Started(start.pairingId, start.confirmCode, start.expiresAt))
                     pollPairing(a, start.pairingId)
                 }
-            } catch (e: CancellationException) { throw e
             } catch (e: ApiException) { reducePairing(PairingEvent.StartRejected(e.code, e.message))
             } catch (e: SSLException) {
                 if (e.isPinMismatch()) _ui.update { it.copy(pairing = PairingState.IdentityMismatch(target, "", share)) }
@@ -665,13 +657,12 @@ class AppController(
                     expectedCode = BoundCode.compute(code, s.pin, clientNonce)))
                 if (_ui.value.pairing is PairingState.IdentityMismatch) { runCatching { a.pairCancel(start.pairingId) }; return@launch }
                 pollPairing(a, start.pairingId)
-            } catch (e: CancellationException) { throw e
             } catch (e: ApiException) { reducePairing(PairingEvent.StartRejected(e.code, e.message))
             } catch (e: IOException) { reducePairing(PairingEvent.NetworkFailed(e.message ?: "")) }
         }
     }
 
-    private suspend fun pollPairing(a: CastApi, pairingId: String) {
+    private suspend fun pollPairing(a: ReceiverApi, pairingId: String) {
         while (_ui.value.pairing is PairingState.Waiting) {
             val r = try { a.pairPoll(pairingId) } catch (e: IOException) { delay(2_000); continue }
             reducePairing(PairingEvent.Polled(r.state, r.deviceId, r.token))
@@ -704,7 +695,7 @@ class AppController(
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 
-    private fun apiCall(block: suspend (CastApi) -> Unit) {
+    private fun apiCall(block: suspend (ReceiverApi) -> Unit) {
         val a = api ?: run { notice("Not connected."); return }
         scope.launch {
             try { block(a) } catch (e: CancellationException) { throw e

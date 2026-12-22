@@ -5,7 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
-import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
+import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -48,11 +48,10 @@ class ContentSourceReader(private val resolver: ContentResolver) : SourceReader 
  * Chunked, cancellable upload to `POST/PUT/DELETE /api/v1/transfers`. Any failure or cancel deletes the
  * receiver's partial file so no temporary copy is left behind.
  */
-class TransferUploader(private val api: CastApi, private val reader: SourceReader) {
+class TransferUploader(private val api: ReceiverApi, private val reader: SourceReader) {
     sealed interface Result {
         data class Done(val transferId: String) : Result
         data class Failed(val message: String, val retryable: Boolean) : Result
-        data object Canceled : Result
     }
 
     suspend fun upload(item: SharedItem, meta: SourceMeta, progress: (Long, String) -> Unit): Result = withContext(Dispatchers.IO) {

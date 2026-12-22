@@ -321,15 +321,6 @@ data class PairStartResponse(val pairingId: String, val confirmCode: String, val
 data class PairPollResponse(val state: String, val deviceId: String? = null, val token: String? = null)
 
 @Serializable
-data class SessionInfo(
-    val role: String,
-    val deviceId: String? = null,
-    val name: String = "",
-    val permissions: Permissions = Permissions(),
-    val privateSession: Boolean = false,
-)
-
-@Serializable
 data class ErrorBody(val code: String, val message: String = "")
 
 @Serializable
@@ -346,22 +337,6 @@ data class ImmichAlbumSummary(val id: String, val title: String, val count: Int 
 
 @Serializable
 data class ImmichAlbumDetail(val album: Album, val items: List<PhotoItem> = emptyList())
-
-@Serializable
-data class PlayersResponse(val players: List<PlayerInfo> = emptyList(), val defaults: Map<String, String?> = emptyMap())
-
-/** An entry of `GET /api/v1/players` (CONTRACT §10); the per-candidate choice is [PlayerOption]. */
-@Serializable
-data class PlayerInfo(
-    val id: String,
-    val name: String,
-    val installed: Boolean = false,
-    val reachable: Boolean = false,
-    val mediaTypes: List<String> = emptyList(),
-    val verified: Boolean = false,
-    val note: String? = null,
-    val defaultFor: List<String> = emptyList(),
-)
 
 /** `GET /api/v1/history`: only this phone's rows. Device snapshots never carry history. */
 @Serializable

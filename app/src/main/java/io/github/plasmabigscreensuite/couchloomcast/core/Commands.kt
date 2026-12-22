@@ -72,16 +72,6 @@ object CommandReconciler {
     fun mayResend(cmd: OutgoingCommand, connectedTvId: String?): Boolean =
         cmd.phase == OutgoingCommand.Phase.NOT_RECEIVED && connectedTvId == cmd.body.tvId
 
-    /**
-     * Sending the same intent to a different TV is a new command: new id, new tv_id, new preview.
-     * Callers must have an explicit choice from the person before calling this.
-     */
-    fun retarget(cmd: OutgoingCommand, newTvId: String, newTvName: String, newPreviewId: String): OutgoingCommand =
-        cmd.copy(
-            body = cmd.body.copy(commandId = CommandIds.new(), tvId = newTvId, previewId = newPreviewId),
-            tvName = newTvName, phase = OutgoingCommand.Phase.SENDING, result = null,
-        )
-
     /** Folds a `command` event into the journal entry with the same id. */
     fun onEvent(cmd: OutgoingCommand, commandId: String, status: String, detail: Detail?): OutgoingCommand {
         if (commandId != cmd.commandId) return cmd

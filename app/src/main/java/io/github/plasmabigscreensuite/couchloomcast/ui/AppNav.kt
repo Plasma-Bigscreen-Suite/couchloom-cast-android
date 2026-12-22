@@ -258,11 +258,15 @@ fun CouchloomNav(
                         } + if (s.pendingShare != null) " Your shared item is still waiting." else "",
                         primary = "Try again", onPrimary = { pairTarget?.let { controller.startPairing(it) } }, onClose = { close() },
                     )
-                    is PairingState.IdentityMismatch -> PairingProblemScreen(
-                        title = "Identity doesn’t match", warning = true,
-                        body = "The device at ${s.target.host} didn’t prove it is ${s.target.name}. Nothing was sent. Scan the code on the TV again or check you’re on the right network.",
-                        primary = "Scan again", onPrimary = { controller.resetPairing(); go(Routes.SCAN) }, onClose = { close() },
-                    )
+                    // The one state left. An `is` branch would make the when exhaustive, and its compiler-made fallback
+                    // could never run.
+                    else -> (s as PairingState.IdentityMismatch).let { m ->
+                        PairingProblemScreen(
+                            title = "Identity doesn’t match", warning = true,
+                            body = "The device at ${m.target.host} didn’t prove it is ${m.target.name}. Nothing was sent. Scan the code on the TV again or check you’re on the right network.",
+                            primary = "Scan again", onPrimary = { controller.resetPairing(); go(Routes.SCAN) }, onClose = { close() },
+                        )
+                    }
                 }
             }
             composable(Dest.Home.route) {
