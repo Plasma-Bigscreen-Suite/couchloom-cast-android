@@ -32,17 +32,23 @@ jobs:
       # The app compiles for Java 17 (kotlin.jvmToolchain(17)).
       java-version: "17"
       android-sdk-packages: platforms;android-37.2 build-tools;37.0.0
-      # The JVM tests (core, net, the contract copy against contract/SHA256SUMS) and the Robolectric
-      # screenshot tests. The screenshot tests render every phone screen (record mode, into
-      # app/build/ci-screens, kept as the run's files-unit artifact) without comparing pixels:
-      # Robolectric's native graphics renders differently on macOS, where docs/screens was
-      # recorded, and on Linux (0.3-1.9% of the pixels of each screen differ; macOS renders are
-      # byte-identical run to run), so a pixel comparison would fail on the renderer, not the app.
-      # The coverage report is the Android Gradle plugin's JaCoCo XML
-      # (app/build/reports/coverage/test/debug/report.xml).
+      # Three levels of JVM tests (docs/COVERAGE.md); -Pcouchloom.testLevel compiles one level's
+      # directory under app/src/test, and :app:coverageReport writes its JaCoCo XML
+      # (app/build/reports/jacoco/coverageReport/coverageReport.xml).
       unit: >-
-        :app:testDebugUnitTest :app:createDebugUnitTestCoverageReport
+        :app:testDebugUnitTest :app:coverageReport -Pcouchloom.testLevel=unit
+      # Robolectric and local-socket tests, including the screenshot test. It renders every phone
+      # screen (record mode, into app/build/ci-screens, kept as the run's files-component artifact)
+      # without comparing pixels: Robolectric's native graphics renders differently on macOS,
+      # where docs/screens was recorded, and on Linux (0.3-1.9% of the pixels of each screen
+      # differ; macOS renders are byte-identical run to run), so a pixel comparison would fail on
+      # the renderer, not the app.
+      component: >-
+        :app:testDebugUnitTest :app:coverageReport -Pcouchloom.testLevel=component
         -Proborazzi.test.record=true -Pcouchloom.screensDir=app/build/ci-screens
+      # The network stack and controller against a contract-faithful receiver on loopback.
+      integration: >-
+        :app:testDebugUnitTest :app:coverageReport -Pcouchloom.testLevel=integration
       artifacts: app/build/ci-screens/*.png
       # Android lint reports but never fails (lint.abortOnError = false in app/build.gradle.kts);
       # the debug build has to succeed.
@@ -59,11 +65,9 @@ jobs:
     uses: shreyasajj/ci/.github/workflows/report.yml@latest
     with:
       needs: ${{ toJSON(needs) }}
-      # Measured on 21 December 2026 with the unit level above: 2130 of 4289 lines, 49.6%. The
-      # screens, navigation, media session, mirroring, camera and transfer code need a device or
-      # an instrumented test, which this repository does not run yet. The gate sits just below
-      # the measured number so a drop fails the run; raise it as tests are added.
-      gates: combined=49
+      # Every line runs in at least one level. The few files that need a real device are left out
+      # with a reason each (coverageExcludes in app/build.gradle.kts, docs/COVERAGE.md).
+      gates: combined=100
 
   version:
     needs: report
