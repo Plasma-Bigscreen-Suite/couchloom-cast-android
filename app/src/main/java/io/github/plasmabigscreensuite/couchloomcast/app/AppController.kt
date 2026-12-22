@@ -161,10 +161,11 @@ class AppController(
         }
     }
 
+    /** OkHttp reports a failed route with earlier attempts attached as suppressed exceptions, so both are searched. */
     private fun Throwable?.isPinMismatch(): Boolean {
-        var t = this
-        while (t != null) { if (t is PinMismatchException) return true; t = t.cause }
-        return false
+        val seen = HashSet<Throwable>()
+        fun find(t: Throwable?): Boolean = t != null && seen.add(t) && (t is PinMismatchException || find(t.cause) || t.suppressed.any(::find))
+        return find(this)
     }
 
     private suspend fun onStream(tv: PairedTv, a: ReceiverApi, msg: StreamMessage) {
