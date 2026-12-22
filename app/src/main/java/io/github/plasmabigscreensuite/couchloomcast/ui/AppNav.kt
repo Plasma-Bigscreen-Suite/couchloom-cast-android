@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -122,6 +123,8 @@ fun CouchloomNav(
     val np = ui.snapshot?.nowPlaying
 
     fun go(route: String) { nav.navigate(route) { launchSingleTop = true } }
+    // A shortcut or notification opens the tab itself, not the screen last left open above it.
+    fun openFromOutside(route: String) { nav.navigate(route) { popUpTo(Dest.Home.route); launchSingleTop = true } }
     fun tab(d: Dest) { nav.navigate(d.route) { popUpTo(Dest.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }
     fun openNowPlaying() {
         val n = np ?: return
@@ -168,7 +171,7 @@ fun CouchloomNav(
         when (incoming) {
             is Incoming.Share -> if (controller.ui.value.tvs.isEmpty()) go(Routes.FIND) else routeShare(controller.ui.value.pendingShare)
             is Incoming.Route -> if (controller.ui.value.tvs.isEmpty()) go(Routes.WELCOME)
-                else if (incoming.route in Dest.entries.map { it.route }) tab(Dest.entries.first { it.route == incoming.route }) else go(incoming.route)
+                else if (incoming.route in Dest.entries.map { it.route }) openFromOutside(incoming.route) else go(incoming.route)
             null -> {}
         }
         if (incoming != null) onIncomingHandled()
@@ -322,7 +325,7 @@ fun CouchloomNav(
             }
             composable(Routes.PREVIEW) {
                 val p = ui.preview
-                if (p == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (p == null) { PopIfOnTop(nav, it); return@composable }
                 val c = p.resolve?.candidates?.getOrNull(p.candidate)
                 PreviewScreen(
                     PreviewModel(p.tvName, c, c?.players?.firstOrNull { it.id == p.player }?.name, p.startTimeOn,
@@ -351,7 +354,7 @@ fun CouchloomNav(
             }
             composable(Routes.OVERRIDE) {
                 val p = ui.preview; val c = p?.resolve?.candidates?.getOrNull(p.candidate)
-                if (p == null || c == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (p == null || c == null) { PopIfOnTop(nav, it); return@composable }
                 var sel by remember { mutableStateOf(p.player) }
                 var remember by remember { mutableStateOf(p.rememberPlayer) }
                 PlayerOverrideScreen(c.media, p.tvName, c.players, sel, remember, canRemember = ui.snapshot?.you?.permissions?.interrupt == "play_now",
@@ -371,7 +374,7 @@ fun CouchloomNav(
             }
             composable(Routes.STATUS) {
                 val c = ui.commands.lastOrNull { it.commandId == lastSent }
-                if (c == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (c == null) { PopIfOnTop(nav, it); return@composable }
                 val st = c.result?.status ?: Status.OPENING
                 CommandStatusScreen(c.title, c.artwork, c.tvName, st, c.result?.detail?.message, onDone = { nav.popBackStack(Dest.Home.route, false) },
                     onQueueInstead = if (st == Status.AWAITING) ({ controller.requestToQueue(c.commandId) }) else null,
@@ -380,18 +383,18 @@ fun CouchloomNav(
             composable(Routes.READY) {
                 val media = np?.takeIf { it.status == Status.READY }?.media ?: ui.commands.lastOrNull { it.commandId == lastSent }?.let {
                     io.github.plasmabigscreensuite.couchloomcast.core.Media("movie", title = it.title, artwork = it.artwork) }
-                if (media == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (media == null) { PopIfOnTop(nav, it); return@composable }
                 ReadyInAppScreen(media, tvName, np?.player?.name ?: "Stremio TV", onRemote = { tab(Dest.Remote) },
                     onAnotherMatch = { controller.notice("Choose the match on the TV, or share the link again.") }, onClose = { nav.popBackStack() })
             }
             composable(Routes.MUSIC) {
                 val n = np
-                if (n == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (n == null) { PopIfOnTop(nav, it); return@composable }
                 MusicScreen(tvName, n, Positions.current(n, now), onControl = controller::control, onQueue = { tab(Dest.Queue) }, onClose = { nav.popBackStack() })
             }
             composable(Routes.PHOTOS) {
                 val ph = ui.snapshot?.photos
-                if (ph == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (ph == null) { PopIfOnTop(nav, it); return@composable }
                 PhotoControlsScreen(tvName, ph, showLocation = ui.snapshot?.you?.permissions?.privateAlbums == true,
                     onControl = { a, i -> controller.photos(a, i) }, onOptions = { controller.notice("Slideshow options are on the TV for now.") },
                     onClose = { nav.popBackStack() })
@@ -424,7 +427,7 @@ fun CouchloomNav(
             }
             composable(Routes.TRANSFER) {
                 val t = ui.transfer
-                if (t == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                if (t == null) { PopIfOnTop(nav, it); return@composable }
                 LaunchedEffect(t.phase) { if (t.phase == TransferUi.Phase.READY && ui.preview != null) go(Routes.PREVIEW) }
                 TransferScreen(
                     TransferModel(roomLine, t.name, kindOf(t.item.mimeType), if (t.size > 0) Sizes.human(t.size) else "Unknown size", t.percent,
@@ -528,3 +531,8 @@ fun parseHostPort(raw: String): Pair<String, Int>? {
     val port = if (parts.size == 2) parts[1].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null else Discovery.DEFAULT_PORT
     return host to port
 }
+
+/** Leaves a screen whose data has gone, but only while it is on top: during an exit transition the entry below is already current. */
+@Composable
+private fun PopIfOnTop(nav: NavHostController, entry: NavBackStackEntry) =
+    LaunchedEffect(Unit) { if (nav.currentBackStackEntry?.id == entry.id) nav.popBackStack() }
