@@ -1,0 +1,99 @@
+package io.github.plasmabigscreensuite.couchloomcast.app
+
+import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
+import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
+import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
+import io.github.plasmabigscreensuite.couchloomcast.core.PhotoItem
+import io.github.plasmabigscreensuite.couchloomcast.core.QueueView
+import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedLink
+import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
+import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
+import io.github.plasmabigscreensuite.couchloomcast.store.Settings
+
+sealed interface Connection {
+    data object None : Connection
+    data object Connecting : Connection
+    data object Online : Connection
+    data class Offline(val reason: String) : Connection
+    /** The TV presented a key other than the pinned one. Nothing is sent until the person re-pairs. */
+    data object IdentityChanged : Connection
+    /** The TV removed this phone. */
+    data object Revoked : Connection
+}
+
+/** P08: what will happen, before anything is sent. */
+data class PreviewUi(
+    val tvId: String,
+    val tvName: String,
+    val link: SharedLink? = null,
+    val inputLabel: String? = null,
+    val loading: Boolean = true,
+    val resolve: ResolveResponse? = null,
+    val candidate: Int = 0,
+    val player: String? = null,
+    val startTimeOn: Boolean = true,
+    val rememberPlayer: Boolean = false,
+    val error: String? = null,
+    val sending: Boolean = false,
+    /** Created once per intent; every retry of this preview uses it. */
+    val commandId: String,
+)
+
+data class TransferUi(
+    val tvId: String,
+    val item: SharedItem,
+    val name: String,
+    val size: Long,
+    val sent: Long = 0,
+    val phase: Phase = Phase.PREPARING,
+    val transferId: String? = null,
+    val message: String? = null,
+) {
+    enum class Phase { PREPARING, SENDING, VALIDATING, READY, FAILED, CANCELED }
+    val percent: Int get() = if (size <= 0) 0 else ((sent * 100) / size).toInt().coerceIn(0, 100)
+}
+
+data class ImmichUi(
+    val albums: List<ImmichAlbumSummary> = emptyList(),
+    val albumId: String? = null,
+    val albumTitle: String = "",
+    val items: List<PhotoItem> = emptyList(),
+    val selected: Set<String> = emptySet(),
+    val live: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class MirrorUi(val phase: Phase = Phase.IDLE, val message: String? = null, val mirrorId: String? = null) {
+    enum class Phase { IDLE, AWAITING_CONSENT, CONNECTING, LIVE, FAILED, STOPPED }
+}
+
+/** This phone's own cast history, read with `GET /api/v1/history` (device snapshots never carry it). */
+data class HistoryUi(val enabled: Boolean = true, val items: List<HistoryRow> = emptyList(), val loaded: Boolean = false)
+
+data class AppUi(
+    val tvs: List<PairedTv> = emptyList(),
+    val activeTvId: String? = null,
+    val connection: Connection = Connection.None,
+    val snapshot: Snapshot? = null,
+    val queue: QueueView? = null,
+    val pairing: PairingState = PairingState.Idle(),
+    val pendingShare: PendingShare? = null,
+    val preview: PreviewUi? = null,
+    val commands: List<OutgoingCommand> = emptyList(),
+    val transfer: TransferUi? = null,
+    val immich: ImmichUi = ImmichUi(),
+    val mirror: MirrorUi = MirrorUi(),
+    val history: HistoryUi = HistoryUi(),
+    val notice: String? = null,
+    val settings: Settings.Values = Settings.Values(),
+) {
+    val activeTv: PairedTv? get() = tvs.firstOrNull { it.tvId == activeTvId }
+    val uncertain: OutgoingCommand? get() = commands.lastOrNull {
+        it.phase == OutgoingCommand.Phase.UNCERTAIN || it.phase == OutgoingCommand.Phase.NOT_RECEIVED
+    }
+}

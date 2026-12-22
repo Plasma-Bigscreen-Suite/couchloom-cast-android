@@ -1,0 +1,105 @@
+# Device checks
+
+Everything below is **untested-on-device**. These behaviours depend on the Android framework, the hardware or a real TV, so the JVM tests cannot prove them.
+
+Each entry gives the exact manual check to run. Record the device, Android/GrapheneOS build and result next to the check when it is done.
+
+Setup for all checks:
+
+- A phone with the debug APK (`adb install -r app/build/outputs/apk/debug/app-debug.apk`).
+- A TV running the Couchloom Cast receiver on the same Wi-Fi.
+- `adb logcat` open. Confirm that no token, signed URL or file path ever appears in it.
+
+## Install and platform
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D01 | Installs and runs without Play services | untested-on-device | On GrapheneOS with **no** sandboxed Play installed, install the APK and open it. Expect the welcome screen and no "Google Play services required" prompt. Then run `adb shell dumpsys package io.github.plasmabigscreensuite.couchloomcast` and confirm there is no `com.google.android.gms` in the uses-library list. |
+| D02 | Launcher icon and monochrome icon | untested-on-device | Turn on themed icons (Pixel launcher: Wallpaper & style → Themed icons). Expect the Couchloom mark drawn in the theme colour, not a blank square. |
+| D03 | Backup disabled | untested-on-device | `adb shell bmgr backupnow io.github.plasmabigscreensuite.couchloomcast`. Expect it to be skipped or to back up nothing. After a phone-to-phone transfer, expect the new phone to show the welcome screen with no paired TVs. |
+
+## Discovery and pairing
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D10 | NSD discovery of `_couchloom-cast._tcp` | untested-on-device | Open **Find a TV**. Within 5 s, expect the TV listed as "Ready to pair". `adb shell dumpsys connectivity` should show NSD active only while that screen is open. Leave the screen and confirm the browse stops. |
+| D11 | Android 17 local network permission | untested-on-device | On Android 17, a fresh install, open **Find a TV**. Expect the system *Local network* prompt once. Deny it: expect the "Allow local network access" message with a button that opens app settings. Allow it: discovery works. |
+| D12 | GrapheneOS Network permission off | untested-on-device | Revoke **Network** for the app in Settings → Apps. Open **Find a TV**. Expect the message that names the Network permission, not a generic error or a crash. |
+| D13 | Guest Wi-Fi with client isolation | untested-on-device | Put the phone on an isolated guest network. Expect "No TVs found" with the guest Wi-Fi hint, and **Enter address** still offered. |
+| D14 | QR scan with CameraX and ZXing | untested-on-device | On the TV choose **Pair a phone**, then tap **Scan QR code** on the phone. Expect a camera permission prompt the first time, a live preview, and on success the **Waiting for approval** screen with the code shown on the TV. Also try a dark room and an inverted QR (dark mode on the TV). Turn airplane mode on but keep Wi-Fi: decoding must still work, because it is offline. |
+| D15 | Camera denied | untested-on-device | Deny camera. Expect the scan screen to explain this and offer **Enter code instead**, with no crash. |
+| D16 | Approval timer and cancel (P04) | untested-on-device | Start pairing and do not approve. Expect the countdown to tick each second. Tap **Cancel**: expect the TV's request to disappear within 2 s. Restart pairing and let it expire: expect "The code expired". |
+| D17 | Share before pairing is resumed after approval | untested-on-device | On an unpaired phone, share a YouTube link from a browser to Couchloom Cast. Expect **Find a TV**. Pair and approve on the TV. Expect the Preview for that link to open by itself, exactly once. |
+| D18 | Pin change prompts a re-pair | untested-on-device | Pair, then regenerate the TV's identity key on the receiver. Reopen the app. Expect the **TV identity changed** screen, nothing sent, and **Pair again** offered. |
+| D19 | Revocation | untested-on-device | On the TV, remove this phone under Phones. Expect the phone to show "Removed this phone" within a few seconds while open, or on the next launch. The token must be deleted: re-pairing must work from scratch. |
+| D20 | Keystore token storage | untested-on-device | After pairing, run `adb shell run-as io.github.plasmabigscreensuite.couchloomcast cat shared_prefs/*.xml`. Expect only base64 ciphertext, never the plain token. Clear the app's storage: expect pairing to be needed again. |
+
+## Sharing
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D30 | Sharesheet registration (P06) | untested-on-device | Share a link from a browser, one photo from Photos/Gallery, one video, one audio file, and several photos at once. Expect Couchloom Cast in the Sharesheet each time. Share a PDF: expect Couchloom Cast **not** listed. |
+| D31 | Direct share target | untested-on-device | After casting once to a preferred TV, open the Sharesheet. Expect a "Living Room TV" direct-share target in the top row. Tapping it should open the Preview for that TV. |
+| D32 | Temporary URI grants | untested-on-device | Share a photo from a gallery app, then force-stop the gallery. Expect the transfer to still read the file within this share. Then reopen an old share from Recents: expect "The file is no longer available" rather than a crash. |
+| D33 | Several links in one share | untested-on-device | Share text containing two YouTube links. Expect **Choose a link**, and nothing sent until one is picked. |
+| D34 | Pinned shortcuts | untested-on-device | More → Setup help → **Add Remote to home screen**, and the same for **Send link** and **Living Room TV**. Expect the system pin dialog, and each icon opening the right screen. Unpair the TV: expect its room shortcut disabled with an explanation. |
+
+## Casting, remote and queue
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D40 | Preview then play (P08) | untested-on-device | Share `https://www.youtube.com/watch?v=…&t=734`. Expect the Preview to show "Start at 12:14". Tap **Play now**: the TV starts at 12:14 and the Dashboard shows it playing. |
+| D41 | Reconciliation after Wi-Fi drop (P22) | untested-on-device | On the Preview, turn Wi-Fi off and tap **Play now**. Expect **Connection lost** with the cast marked "Not confirmed". Turn Wi-Fi on and tap **Try again**. Expect exactly one playback on the TV, never two, and never on another TV. |
+| D42 | Remote keys (P09) | untested-on-device | Use every D-pad, Back, Home and media key. Expect each to act on the TV once per tap, with no key repeat on a long press. |
+| D43 | Text entry | untested-on-device | Focus a search field in a TV app that reports text input. Expect the keyboard button enabled. Type and send: text appears on the TV. With no focused field, the button stays disabled. |
+| D44 | Power off confirmation | untested-on-device | Tap power while the TV is on. Expect a confirmation dialog. **Cancel** does nothing; **Turn off** puts the TV in standby over CEC. |
+| D45 | Volume by mode | untested-on-device | With an absolute-volume TV, drag the slider: expect the TV level to follow. With a relative-only TV (soundbar over CEC): expect only − and + buttons. |
+| D46 | Queue drag and accessible move (P10) | untested-on-device | Drag a queue item to a new position: expect the same order on the TV. With TalkBack, use the actions menu to **Move up** and **Move down**. Reorder at the same moment from a second phone: expect the notice "The queue changed on the TV. Showing the latest order." |
+
+## Media controls and privacy
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D50 | Lock-screen and shade controls (P20) | untested-on-device | Cast a video, lock the phone. Expect a media notification titled with the TV name: play/pause, seek and next/previous act on the TV. Stop playback on the TV: expect the notification gone within a few seconds. |
+| D51 | Lock-screen privacy | untested-on-device | Turn **Show details on lock screen** off. Lock the phone: expect "Playing on Living Room TV" with no title or artwork. Cast in a private session: expect no notification at all. |
+| D52 | Headset and Bluetooth buttons | untested-on-device | While a cast plays, press play/pause on wired or Bluetooth headphones. Expect the TV to pause, not phone audio to start. |
+| D53 | Teardown | untested-on-device | Turn **Media controls** off in More. Expect the notification and the foreground service gone (`adb shell dumpsys activity services couchloomcast` shows none). |
+
+## Screen mirroring (P19)
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D60 | Fresh consent each time | untested-on-device | Tap **Continue to Android**. Expect the system MediaProjection dialog. Stop, then start again: expect the dialog again, never reused consent. |
+| D61 | Foreground service and Stop | untested-on-device | While mirroring, expect an ongoing notification with **Stop**. Tap it: the TV leaves mirroring within 2 s, and the notification and service are gone. |
+| D62 | Rotation | untested-on-device | Rotate the phone while mirroring. Expect the TV picture to follow without restarting the session, with the long edge at most 1280 px. |
+| D63 | WebRTC interop with the receiver | untested-on-device | This is the riskiest check, because the signalling format between phone and receiver has never run end to end. Mirror for 60 s and check for picture within 3 s and no audio. On the receiver, confirm only host candidates are used (no STUN or TURN traffic, checked with `tcpdump` on the TV). |
+| D64 | No auto-restart after failure | untested-on-device | Start mirroring, then block the TV's WebRTC port. Expect "Mirroring stopped" after at most 20 s, and no new consent prompt or retry until you tap again. |
+| D65 | Secure windows | untested-on-device | While mirroring, open a banking app or a password field. Expect black frames on the TV for secure windows; the OS enforces this. |
+
+## Transfers and photos
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D70 | Chunked transfer (P15) | untested-on-device | Share a 300 MB video. Expect the percentage to rise steadily and playback to start on the TV when it finishes. Cancel halfway: the TV deletes its copy (check the receiver's temp folder). |
+| D71 | Low space on the TV | untested-on-device | Fill the TV's disk, then send a file. Expect "The TV doesn't have enough space…", with nothing left behind on the TV. |
+| D72 | Immich picker (P13) | untested-on-device | Open an album with photos and videos, select some, and send. Expect "Show N items on TV" and the slideshow in album order. **Live album** is offered only when the whole album is selected. |
+| D73 | Photo controls (P14) | untested-on-device | Previous, next, pause and the thumbnail strip all act on the TV slideshow. Locations show only with private-album permission. |
+
+## Accessibility and layout
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D80 | TalkBack | untested-on-device | Walk every screen with TalkBack. Expect every control to have a label, toggles to announce on/off, headings to be navigable, and the progress bar to announce a percentage. |
+| D81 | 200% font | untested-on-device | Settings → Display → Font size at maximum plus Display size at maximum. Expect no clipped or overlapping text, scrolling where needed, and primary buttons still reachable. |
+| D82 | RTL | untested-on-device | Developer options → Force RTL layout direction. Expect mirrored layouts, back arrows pointing right, and the queue drag handle on the left. |
+| D83 | Reduced motion | untested-on-device | Turn on Remove animations. Expect no progress shimmer or pulsing; state changes are instant. |
+| D84 | Landscape | untested-on-device | Rotate on the Remote, Preview and Queue screens. Expect usable layouts with nothing cut off, and the same state after rotating back. |
+| D85 | 48 dp touch targets | untested-on-device | Developer options → Show layout bounds. Spot-check the icon buttons: each tappable area is at least 48×48 dp. |
+
+## Network security
+
+| # | Behaviour | Status | Manual check |
+| --- | --- | --- | --- |
+| D90 | No cleartext | untested-on-device | Point the app at `http://` by entering an address with an `http://` prefix. Expect it to use HTTPS on 8771 anyway; cleartext is blocked by the network security config. |
+| D91 | Man in the middle | untested-on-device | Put a TLS proxy with its own certificate between phone and TV (for example `mitmproxy` in transparent mode). Expect every request to fail with the identity warning. Nothing is sent. |
+| D92 | Idle disconnect | untested-on-device | Open the app, then send it to the background. After 15 s, the TV's connected-devices list should drop this phone's events socket. |

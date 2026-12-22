@@ -1,0 +1,80 @@
+package io.github.plasmabigscreensuite.couchloomcast
+
+import android.app.Application
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.plasmabigscreensuite.couchloomcast.app.AppController
+import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.WebRtcMirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
+import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
+import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
+import io.github.plasmabigscreensuite.couchloomcast.net.await
+import io.github.plasmabigscreensuite.couchloomcast.net.PinnedClients
+import io.github.plasmabigscreensuite.couchloomcast.store.KeystoreSealer
+import io.github.plasmabigscreensuite.couchloomcast.store.Settings
+import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
+import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
+import io.github.plasmabigscreensuite.couchloomcast.transfer.ContentSourceReader
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.ArtworkLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.Request
+
+open class CouchloomApplication : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    lateinit var controller: AppController private set
+    lateinit var store: TvStore private set
+    private val artCache = LruCache<String, ByteArray>(24)
+
+    override fun onCreate() {
+        super.onCreate()
+        store = TvStore(getSharedPreferences("tvs", MODE_PRIVATE), newSealer())
+        controller = AppController(scope, store, Settings.of(this), ContentSourceReader(contentResolver), ::deviceName, ::newApi)
+    }
+
+    // The platform edges, replaced in tests: the Keystore exists only on a device, and the TV is a
+    // local fake receiver there.
+    protected open fun newSealer(): TokenSealer = KeystoreSealer()
+    protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi = CastApi(endpoint, onPinSeen)
+    open fun newMirrorTransport(context: Context): MirrorTransport = WebRtcMirrorTransport(context)
+
+    fun deviceName(): String =
+        (if (Build.VERSION.SDK_INT >= 25) AndroidSettings.Global.getString(contentResolver, AndroidSettings.Global.DEVICE_NAME) else null)
+            ?.takeIf { it.isNotBlank() }?.take(48) ?: Build.MODEL.take(48)
+
+    /** Receiver-served artwork only (`/api/v1/art/…`), fetched over the pinned, authenticated connection. */
+    suspend fun artworkBytes(ref: String): ByteArray? {
+        if (!ref.startsWith("/api/v1/art/")) return null
+        artCache.get(ref)?.let { return it }
+        val tv = controller.ui.value.activeTv ?: return null
+        val token = store.token(tv) ?: return null
+        val url = HttpUrl.Builder().scheme("https").host(tv.host).port(tv.port).encodedPath(ref).build()
+        return withContext(Dispatchers.IO) {
+            val resp = PinnedClients.forPin(tv.pin).newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").build()).await()
+            resp.use { r ->
+                if (!r.isSuccessful) return@withContext null
+                val bytes = r.body.bytes()
+                if (bytes.size > 8 * 1024 * 1024) return@withContext null
+                artCache.put(ref, bytes); bytes
+            }
+        }
+    }
+
+    val artworkLoader = ArtworkLoader { ref ->
+        val bytes = artworkBytes(ref) ?: return@ArtworkLoader null
+        withContext(Dispatchers.Default) {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 1 }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+        }
+    }
+
+}

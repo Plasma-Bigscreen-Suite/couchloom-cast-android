@@ -1,0 +1,227 @@
+package io.github.plasmabigscreensuite.couchloomcast
+
+import android.Manifest
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
+import io.github.plasmabigscreensuite.couchloomcast.core.ShareIntake
+import io.github.plasmabigscreensuite.couchloomcast.core.ShareOutcome
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.media.RemoteSessionService
+import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorService
+import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
+import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
+import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveryStatus
+import io.github.plasmabigscreensuite.couchloomcast.platform.ShareIntents
+import io.github.plasmabigscreensuite.couchloomcast.platform.Shortcuts
+import io.github.plasmabigscreensuite.couchloomcast.ui.CouchloomNav
+import io.github.plasmabigscreensuite.couchloomcast.ui.DeviceNamed
+import io.github.plasmabigscreensuite.couchloomcast.ui.HostActions
+import io.github.plasmabigscreensuite.couchloomcast.ui.Incoming
+import io.github.plasmabigscreensuite.couchloomcast.ui.Routes
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalArtworkLoader
+import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
+import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.toArgb
+
+class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
+    private val app get() = application as CouchloomApplication
+    private val controller get() = app.controller
+    private lateinit var discovery: Discovery
+    private val localNetworkDenied = MutableStateFlow(false)
+    private var incoming by mutableStateOf<Incoming?>(null)
+    private var seq = 0L
+
+    private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        localNetworkDenied.value = !ok
+        if (ok) discovery.start()
+    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> launchMirrorConsent() }
+    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { startTransfer(it) } }
+    private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startTransfer(it) } }
+    private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == RESULT_OK && data != null) MirrorService.start(this, data)
+        else controller.mirrorPhase(MirrorUi.Phase.FAILED, "Screen sharing wasn’t allowed. Nothing was captured.")
+    }
+
+    override val version: String get() = BuildConfig.VERSION_NAME
+    override val deviceName: String get() = app.deviceName()
+    override val discovered: StateFlow<List<DiscoveredTv>> get() = discovery.tvs
+    override val searching: StateFlow<Boolean> by lazy {
+        MutableStateFlow(false).also { out -> lifecycleScope.launch { discovery.state.collect { out.value = it == DiscoveryStatus.Searching } } }
+    }
+    override val discoveryProblem: StateFlow<String?> by lazy {
+        combine(discovery.state, localNetworkDenied, controller.ui) { st, denied, ui ->
+            when {
+                !ui.settings.nearbyDiscovery -> "Nearby discovery is off in More. Use the code or address below, or turn it on."
+                denied -> "Android is blocking access to devices on your network for this app, so it can’t find TVs. Allow it, or enter the TV’s address below."
+                st is DiscoveryStatus.Failed -> "This phone couldn’t search the network. If you use GrapheneOS, check that the Network permission is on for Couchloom Cast. Guest Wi-Fi often hides other devices; use the TV’s address instead."
+                else -> null
+            }
+        }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Cc.Canvas.toArgb()), navigationBarStyle = SystemBarStyle.dark(Cc.Canvas.toArgb()))
+        super.onCreate(savedInstanceState)
+        discovery = Discovery(this)
+        val start = routeFor(intent)
+        if (savedInstanceState == null) handleIntent(intent)
+        lifecycleScope.launch { controller.ui.collect { Shortcuts.publishPreferred(this@MainActivity, it.tvs) } }
+        setContent {
+            CouchloomTheme {
+                CompositionLocalProvider(LocalArtworkLoader provides app.artworkLoader) {
+                    CouchloomNav(controller, this, startRoute = start?.takeIf { controller.ui.value.tvs.isNotEmpty() },
+                        incoming = incoming, onIncomingHandled = { incoming = null })
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onStart() { super.onStart(); controller.acquire() }
+    override fun onStop() { controller.release(); discovery.stop(); super.onStop() }
+
+    private fun routeFor(i: Intent?): String? = when (i?.action) {
+        ACTION_OPEN_REMOTE -> "remote"
+        ACTION_SEND_LINK -> Routes.LINK
+        ACTION_OPEN_MIRROR -> Routes.MIRROR
+        ACTION_OPEN_ROOM -> "home"
+        else -> null
+    }
+
+    private fun handleIntent(i: Intent?) {
+        i ?: return
+        when (i.action) {
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                val input = ShareIntents.read(i)?.let { ShareIntents.withDetails(this, it) } ?: return
+                when (val out = ShareIntake.evaluate(input)) {
+                    is ShareOutcome.Accepted -> {
+                        // Sharing shortcut to a specific TV preselects it; the person still reviews on P08.
+                        i.getStringExtra(androidx.core.content.pm.ShortcutManagerCompat.EXTRA_SHORTCUT_ID)?.removePrefix("room-")?.let { id ->
+                            if (controller.ui.value.tvs.any { it.tvId == id }) controller.selectTv(id)
+                        }
+                        controller.setPendingShare(out.share)
+                        incoming = Incoming.Share(++seq)
+                    }
+                    is ShareOutcome.Rejected -> controller.notice(when (out.reason) {
+                        ShareOutcome.Reason.NO_LINK -> "There’s no web link in what you shared."
+                        ShareOutcome.Reason.UNSUPPORTED_TYPE -> "Couchloom Cast can send photos, videos, music and links."
+                        ShareOutcome.Reason.TOO_MANY -> "That’s too many items at once. Share up to ${ShareIntake.MAX_ITEMS}."
+                        ShareOutcome.Reason.TOO_LARGE -> "That file is too large to send."
+                        ShareOutcome.Reason.NOT_CONTENT_URI -> "That app shared a file Couchloom Cast isn’t allowed to read."
+                        ShareOutcome.Reason.EMPTY -> "Nothing was shared."
+                    })
+                }
+            }
+            ACTION_OPEN_ROOM -> {
+                i.getStringExtra(EXTRA_TV_ID)?.let { id -> if (controller.ui.value.tvs.any { it.tvId == id }) controller.selectTv(id) }
+                incoming = Incoming.Route("home", ++seq)
+            }
+            else -> routeFor(i)?.let { incoming = Incoming.Route(it, ++seq) }
+        }
+    }
+
+    private fun startTransfer(uri: Uri) {
+        val type = contentResolver.getType(uri)
+        val item = SharedItem(uri.toString(), type, null, null)
+        if (!ShareIntake.isMedia(type)) { controller.notice("Choose a photo, video or audio file."); return }
+        controller.setPendingShare(PendingShare.Files(listOf(item)))
+        incoming = Incoming.Route(Routes.SOURCE, ++seq)
+    }
+
+    // ---- HostActions ----------------------------------------------------------------------------
+
+    override fun startDiscovery() {
+        if (!controller.ui.value.settings.nearbyDiscovery) return
+        if (Build.VERSION.SDK_INT >= 37 && ContextCompat.checkSelfPermission(this, PERMISSION_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+            localNetworkPermission.launch(PERMISSION_LOCAL_NETWORK); return
+        }
+        discovery.refresh()
+    }
+
+    override fun stopDiscovery() = discovery.stop()
+
+    override fun fixDiscoveryPermission() {
+        if (!controller.ui.value.settings.nearbyDiscovery) { controller.setSetting("nearby_discovery", true); startDiscovery(); return }
+        if (Build.VERSION.SDK_INT >= 37 && !shouldShowRequestPermissionRationale(PERMISSION_LOCAL_NETWORK) && localNetworkDenied.value) openAppSettings()
+        else startDiscovery()
+    }
+
+    override fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    override fun pickPhoneMedia() = pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+    override fun pickFile() = pickDocument.launch(arrayOf("video/*", "audio/*", "image/*"))
+
+    override fun requestMirrorConsent() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else launchMirrorConsent()
+    }
+
+    /** A fresh system consent every time; the result is used once by the service. */
+    private fun launchMirrorConsent() {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        mirrorConsent.launch(mpm.createScreenCaptureIntent())
+    }
+
+    override fun stopMirror() = MirrorService.stop(this)
+
+    override fun clipboardText(): String? = runCatching {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.take(2048)
+    }.getOrNull()
+
+    override fun canPinShortcuts() = Shortcuts.canPin(this)
+    override fun pinRemote() { Shortcuts.pinRemote(this) }
+    override fun pinLink() { Shortcuts.pinLink(this) }
+    override fun pinPreferredRoom() {
+        val tv = controller.ui.value.tvs.firstOrNull { it.preferred } ?: controller.ui.value.activeTv
+        if (tv != null) Shortcuts.pinRoom(this, tv) else controller.notice("Pair a TV first.")
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    override fun startRemoteSession() = RemoteSessionService.start(this)
+
+    companion object {
+        const val ACTION_OPEN_REMOTE = "io.github.plasmabigscreensuite.couchloomcast.OPEN_REMOTE"
+        const val ACTION_SEND_LINK = "io.github.plasmabigscreensuite.couchloomcast.SEND_LINK"
+        const val ACTION_OPEN_ROOM = "io.github.plasmabigscreensuite.couchloomcast.OPEN_ROOM"
+        const val ACTION_OPEN_MIRROR = "io.github.plasmabigscreensuite.couchloomcast.OPEN_MIRROR"
+        const val EXTRA_TV_ID = "tv_id"
+        const val PERMISSION_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    }
+}

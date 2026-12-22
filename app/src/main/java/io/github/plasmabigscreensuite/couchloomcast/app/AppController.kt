@@ -1,0 +1,726 @@
+package io.github.plasmabigscreensuite.couchloomcast.app
+
+import io.github.plasmabigscreensuite.couchloomcast.core.ActionLabels
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandIds
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandReconciler
+import io.github.plasmabigscreensuite.couchloomcast.core.Folded
+import io.github.plasmabigscreensuite.couchloomcast.core.LookupOutcome
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.PROTOCOL_VERSION
+import io.github.plasmabigscreensuite.couchloomcast.core.BoundCode
+import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
+import io.github.plasmabigscreensuite.couchloomcast.core.PairTarget
+import io.github.plasmabigscreensuite.couchloomcast.core.PairingCode
+import io.github.plasmabigscreensuite.couchloomcast.core.PairingEvent
+import io.github.plasmabigscreensuite.couchloomcast.core.PairingMachine
+import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
+import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
+import io.github.plasmabigscreensuite.couchloomcast.core.Pin
+import io.github.plasmabigscreensuite.couchloomcast.core.QueueOps
+import io.github.plasmabigscreensuite.couchloomcast.core.QueueView
+import io.github.plasmabigscreensuite.couchloomcast.core.Reconciliation
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
+import io.github.plasmabigscreensuite.couchloomcast.core.SnapshotReducer
+import io.github.plasmabigscreensuite.couchloomcast.core.Status
+import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
+import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
+import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
+import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
+import io.github.plasmabigscreensuite.couchloomcast.net.PinMismatchException
+import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
+import io.github.plasmabigscreensuite.couchloomcast.net.staleRevision
+import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
+import io.github.plasmabigscreensuite.couchloomcast.store.Settings
+import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
+import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceReader
+import io.github.plasmabigscreensuite.couchloomcast.transfer.TransferUploader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.WebSocket
+import java.io.IOException
+import java.security.SecureRandom
+import java.util.Base64
+import javax.net.ssl.SSLException
+
+/**
+ * Owns the phone's view of its TVs. One events socket at a time, to the active TV, and only while
+ * something visible needs it (an activity, the media notification or a mirror session).
+ */
+class AppController(
+    private val scope: CoroutineScope,
+    private val store: TvStore,
+    private val settings: Settings,
+    private val reader: SourceReader,
+    private val deviceName: () -> String,
+    private val apiFactory: (Endpoint, (String) -> Unit) -> ReceiverApi,
+) {
+    private val _ui = MutableStateFlow(AppUi(tvs = store.tvs.value, settings = settings.values.value,
+        activeTvId = (store.tvs.value.firstOrNull { it.preferred } ?: store.tvs.value.firstOrNull())?.tvId))
+    val ui: StateFlow<AppUi> = _ui.asStateFlow()
+
+    private val _signals = MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
+    /** mirror_signal messages from the TV, for the mirror transport. */
+    val mirrorSignals: SharedFlow<JsonObject> = _signals
+
+    private var socketJob: Job? = null
+    private var socket: WebSocket? = null
+    private var api: ReceiverApi? = null
+    private var holders = 0
+    private var idleJob: Job? = null
+    private var pairJob: Job? = null
+    private var pairApi: ReceiverApi? = null
+    private var transferJob: Job? = null
+
+    init {
+        scope.launch { store.tvs.collect { list -> _ui.update { it.copy(tvs = list) } } }
+        scope.launch { settings.values.collect { v -> _ui.update { it.copy(settings = v) } } }
+    }
+
+    // ---- lifecycle: connect only while visible -------------------------------------------------
+
+    fun acquire() {
+        holders++
+        idleJob?.cancel()
+        if (socketJob?.isActive != true) connect()
+    }
+
+    fun release() {
+        holders = (holders - 1).coerceAtLeast(0)
+        if (holders == 0) {
+            idleJob?.cancel()
+            idleJob = scope.launch { delay(15_000); if (holders == 0) disconnect() }
+        }
+    }
+
+    fun selectTv(tvId: String) {
+        if (_ui.value.activeTvId == tvId && _ui.value.connection == Connection.Online) return
+        disconnect()
+        _ui.update { it.copy(activeTvId = tvId, snapshot = null, queue = null, history = HistoryUi()) }
+        connect()
+    }
+
+    fun retryConnection() { disconnect(); connect() }
+
+    private fun disconnect() {
+        socketJob?.cancel(); socketJob = null; socket = null; api = null
+        _ui.update { it.copy(connection = Connection.None) }
+    }
+
+    private fun connect() {
+        val tv = _ui.value.activeTv ?: run { _ui.update { it.copy(connection = Connection.None) }; return }
+        if (tv.identityChanged) { _ui.update { it.copy(connection = Connection.IdentityChanged) }; return }
+        if (tv.revoked) { _ui.update { it.copy(connection = Connection.Revoked) }; return }
+        val token = store.token(tv) ?: run { _ui.update { it.copy(connection = Connection.Revoked) }; return }
+        val a = apiFactory(Endpoint(tv.host, tv.port, tv.pin, token)) {}
+        api = a
+        socketJob?.cancel()
+        socketJob = scope.launch {
+            var backoff = 1_000L
+            // Ends only by cancellation (disconnect, revocation or a changed identity).
+            while (true) {
+                _ui.update { it.copy(connection = Connection.Connecting) }
+                var closedReason = "The TV didn’t answer."
+                try {
+                    a.events().collect { msg -> onStream(tv, a, msg); if (msg is StreamMessage.SnapshotMsg) backoff = 1_000L
+                        if (msg is StreamMessage.Closed) closedReason = describe(msg) }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { closedReason = e.message ?: closedReason }
+                socket = null
+                when (_ui.value.connection) {
+                    Connection.IdentityChanged, Connection.Revoked -> return@launch
+                    else -> {}
+                }
+                markInFlightUncertain()
+                _ui.update { it.copy(connection = Connection.Offline(closedReason)) }
+                delay(backoff); backoff = (backoff * 2).coerceAtMost(30_000)
+            }
+        }
+    }
+
+    private fun describe(c: StreamMessage.Closed): String {
+        val f = c.failure
+        return when {
+            f.isPinMismatch() -> "identity"
+            c.code == 401 || c.code == 403 -> "unauthorized"
+            else -> "The TV didn’t answer."
+        }
+    }
+
+    /** OkHttp reports a failed route with earlier attempts attached as suppressed exceptions, so both are searched. */
+    private fun Throwable?.isPinMismatch(): Boolean {
+        val seen = HashSet<Throwable>()
+        fun find(t: Throwable?): Boolean = t != null && seen.add(t) && (t is PinMismatchException || find(t.cause) || t.suppressed.any(::find))
+        return find(this)
+    }
+
+    private suspend fun onStream(tv: PairedTv, a: ReceiverApi, msg: StreamMessage) {
+        when (msg) {
+            is StreamMessage.Opened -> socket = msg.socket
+            is StreamMessage.SnapshotMsg -> adoptSnapshot(tv, a, msg.snapshot)
+            is StreamMessage.Event -> {
+                val s = _ui.value.snapshot ?: return
+                when (val f = SnapshotReducer.fold(s, msg.envelope)) {
+                    is Folded.Updated -> setSnapshot(f.snapshot)
+                    is Folded.Command -> {
+                        setSnapshot(f.snapshot)
+                        _ui.update { u -> u.copy(commands = u.commands.map { CommandReconciler.onEvent(it, f.commandId, f.status, f.detail) }) }
+                    }
+                    Folded.NeedSnapshot -> runCatching { a.state() }.onSuccess { adoptSnapshot(tv, a, it) }
+                    Folded.Revoked -> onRevoked(tv)
+                    Folded.Ignored -> {}
+                }
+            }
+            is StreamMessage.MirrorSignal -> _signals.tryEmit(msg.raw)
+            is StreamMessage.Closed -> {
+                if (msg.failure.isPinMismatch()) {
+                    store.markIdentityChanged(tv.tvId)
+                    _ui.update { it.copy(connection = Connection.IdentityChanged) }
+                    socketJob?.cancel()
+                } else if (msg.code == 401) {
+                    onRevoked(tv)
+                }
+            }
+        }
+    }
+
+    private fun onRevoked(tv: PairedTv) {
+        store.markRevoked(tv.tvId)
+        _ui.update { it.copy(connection = Connection.Revoked, snapshot = null, queue = null) }
+        socketJob?.cancel()
+    }
+
+    private suspend fun adoptSnapshot(tv: PairedTv, a: ReceiverApi, snap: Snapshot) {
+        if (snap.tv.id != tv.tvId) {
+            // A different receiver answered at this address with the pinned key: refuse to treat it as this TV.
+            store.markIdentityChanged(tv.tvId)
+            _ui.update { it.copy(connection = Connection.IdentityChanged) }
+            socketJob?.cancel(); return
+        }
+        if (snap.protocol != PROTOCOL_VERSION) {
+            _ui.update { it.copy(connection = Connection.Offline("This TV speaks a newer Couchloom Cast protocol. Update the app.")) }
+            return
+        }
+        if (snap.tv.name != tv.name) store.update(tv.tvId) { it.copy(name = snap.tv.name) }
+        setSnapshot(snap)
+        _ui.update { it.copy(connection = Connection.Online) }
+        reconcile(tv, a)
+        loadHistory()
+    }
+
+    private fun setSnapshot(s: Snapshot) {
+        _ui.update { u ->
+            val q = u.queue?.onServer(s.queue.items, s.revision) ?: QueueView(s.queue.items, s.revision)
+            u.copy(snapshot = s, queue = q)
+        }
+    }
+
+    // ---- command reliability ---------------------------------------------------------------------
+
+    private fun markInFlightUncertain() {
+        _ui.update { u -> u.copy(commands = u.commands.map {
+            if (it.phase == OutgoingCommand.Phase.SENDING) it.copy(phase = OutgoingCommand.Phase.UNCERTAIN) else it
+        }) }
+    }
+
+    /** After every fresh snapshot: ask the TV about anything we are unsure of. Never resend here. */
+    private suspend fun reconcile(tv: PairedTv, a: ReceiverApi) {
+        val unsure = _ui.value.commands.filter { it.phase == OutgoingCommand.Phase.UNCERTAIN }
+        for (cmd in unsure) {
+            val lookup = try {
+                LookupOutcome.Found(a.commandStatus(cmd.commandId))
+            } catch (e: ApiException) {
+                if (e.code == "not_found") LookupOutcome.NotFound else LookupOutcome.Unreachable
+            } catch (e: IOException) { LookupOutcome.Unreachable }
+            val r = CommandReconciler.reconcile(cmd, tv.tvId, lookup)
+            _ui.update { u -> u.copy(commands = u.commands.map { if (it.commandId == cmd.commandId) CommandReconciler.apply(it, r) else it }) }
+            if (r is Reconciliation.Known) notice("Your cast reached ${tv.name}.")
+        }
+    }
+
+    // ---- sharing and preview ---------------------------------------------------------------------
+
+    fun setPendingShare(share: PendingShare?) = _ui.update { it.copy(pendingShare = share) }
+
+    fun chooseLink(index: Int) = _ui.update { u ->
+        val s = u.pendingShare as? PendingShare.Links ?: return@update u
+        u.copy(pendingShare = s.copy(selected = index))
+    }
+
+    /** Opens P08 for the pending link on [tvId] (the person chose it explicitly or it is the only one). */
+    fun previewPendingLink(tvId: String) {
+        val share = _ui.value.pendingShare as? PendingShare.Links ?: return
+        previewLink(tvId, share.chosen.url)
+    }
+
+    fun previewLink(tvId: String, url: String) {
+        val link = io.github.plasmabigscreensuite.couchloomcast.core.LinkValidator.validate(url) ?: run {
+            notice("That doesn’t look like a web link."); return
+        }
+        val tv = _ui.value.tvs.firstOrNull { it.tvId == tvId } ?: return
+        if (_ui.value.activeTvId != tvId) selectTv(tvId)
+        _ui.update { it.copy(preview = PreviewUi(tvId = tvId, tvName = tv.name, link = link, commandId = CommandIds.new())) }
+        resolveInput(buildJsonObject { put("kind", "url"); put("url", link.url) })
+    }
+
+    private fun previewFor(tvId: String, label: String, input: JsonObject) {
+        val tv = _ui.value.tvs.firstOrNull { it.tvId == tvId } ?: return
+        _ui.update { it.copy(preview = PreviewUi(tvId = tvId, tvName = tv.name, inputLabel = label, commandId = CommandIds.new())) }
+        resolveInput(input)
+    }
+
+    private fun resolveInput(input: JsonObject) {
+        val a = api ?: run { _ui.update { u -> u.copy(preview = u.preview?.copy(loading = false, error = "offline")) }; return }
+        scope.launch {
+            try {
+                val r = a.resolve(input)
+                _ui.update { u ->
+                    val p = u.preview ?: return@update u
+                    val c = r.candidates.firstOrNull()
+                    u.copy(preview = p.copy(loading = false, resolve = r, candidate = 0,
+                        player = c?.players?.firstOrNull { it.default }?.id ?: c?.players?.firstOrNull()?.id, error = null))
+                }
+            } catch (e: ApiException) {
+                _ui.update { u -> u.copy(preview = u.preview?.copy(loading = false, error = e.message)) }
+            } catch (e: IOException) {
+                _ui.update { u -> u.copy(preview = u.preview?.copy(loading = false, error = "offline")) }
+            }
+        }
+    }
+
+    fun setPreviewPlayer(id: String, remember: Boolean) = _ui.update { u -> u.copy(preview = u.preview?.copy(player = id, rememberPlayer = remember)) }
+    fun setStartTimeOn(on: Boolean) = _ui.update { u -> u.copy(preview = u.preview?.copy(startTimeOn = on)) }
+    fun closePreview() = _ui.update { it.copy(preview = null) }
+
+    /** Sends the previewed item. The TV is the one shown on P08; nothing goes elsewhere silently. */
+    fun send(action: String, onDone: (OutgoingCommand) -> Unit = {}) {
+        val u = _ui.value
+        val p = u.preview ?: return
+        val r = p.resolve ?: return
+        val c = r.candidates.getOrNull(p.candidate) ?: return
+        val a = api
+        if (u.activeTvId != p.tvId || a == null || u.connection != Connection.Online) {
+            notice("Reconnect to ${p.tvName} first."); return
+        }
+        val body = CommandBody(
+            commandId = p.commandId, tvId = p.tvId, previewId = r.previewId, candidate = p.candidate, action = action,
+            player = p.player, startTime = if (p.startTimeOn) c.startTime else null,
+            rememberPlayer = p.rememberPlayer, private = u.settings.privateSession,
+        )
+        val cmd = OutgoingCommand(body, p.tvName, c.media.title, c.media.artwork)
+        _ui.update { it.copy(commands = it.commands.filter { x -> x.commandId != cmd.commandId } + cmd, preview = p.copy(sending = true)) }
+        scope.launch {
+            val out = try {
+                val res = a.command(body)
+                cmd.copy(phase = OutgoingCommand.Phase.CONFIRMED, result = res)
+            } catch (e: ApiException) {
+                cmd.copy(phase = OutgoingCommand.Phase.REJECTED, result = io.github.plasmabigscreensuite.couchloomcast.core.CommandResult(
+                    cmd.commandId, Status.FAILED, detail = io.github.plasmabigscreensuite.couchloomcast.core.Detail(e.code, e.message)))
+            } catch (e: IOException) {
+                cmd.copy(phase = OutgoingCommand.Phase.UNCERTAIN)
+            }
+            _ui.update { s -> s.copy(commands = s.commands.map { if (it.commandId == out.commandId) out else it },
+                preview = if (out.phase == OutgoingCommand.Phase.UNCERTAIN || out.phase == OutgoingCommand.Phase.REJECTED) s.preview?.copy(sending = false) else null,
+                pendingShare = if (out.phase == OutgoingCommand.Phase.CONFIRMED) null else s.pendingShare) }
+            onDone(out)
+        }
+    }
+
+    /** P22 → the person pressed Play again after reconcile said the TV never got it. Same id, same TV. */
+    fun resendAfterReview(commandId: String) {
+        val cmd = _ui.value.commands.firstOrNull { it.commandId == commandId } ?: return
+        if (!CommandReconciler.mayResend(cmd, _ui.value.activeTvId)) return
+        _ui.update { u -> u.copy(preview = u.preview?.copy(commandId = commandId, sending = false)) }
+    }
+
+    fun cancelRequest(commandId: String) = scope.launch { runCatching { api?.commandCancel(commandId) } }
+    fun requestToQueue(commandId: String) = scope.launch { runCatching { api?.commandToQueue(commandId) } }
+
+    // ---- queue ------------------------------------------------------------------------------------
+
+    fun moveQueueItem(itemId: String, before: String?) {
+        val q = _ui.value.queue ?: return
+        val next = q.beginMove(itemId, before) ?: return
+        _ui.update { it.copy(queue = next) }
+        val a = api ?: return
+        scope.launch {
+            try {
+                a.queueMove(itemId, before, q.revision)
+                // The queue event that follows carries the TV's order; keep the overlay until then.
+            } catch (e: ApiException) {
+                if (e.code == "stale_revision") {
+                    // The TV's latest order wins; it comes with the revision it belongs to.
+                    val stale = e.staleRevision()
+                    val latest = stale?.queue ?: runCatching { a.state().queue }.getOrNull()
+                    val rev = stale?.revision ?: stale?.queue?.revision
+                    _ui.update { u -> u.copy(queue = u.queue?.conflicted(latest?.items ?: u.queue.server, rev ?: u.queue.revision)) }
+                } else _ui.update { u -> u.copy(queue = u.queue?.failed(e.message)) }
+            } catch (e: IOException) {
+                _ui.update { u -> u.copy(queue = u.queue?.failed("Couldn’t reach the TV. Nothing changed.")) }
+            }
+        }
+    }
+
+    fun moveUp(itemId: String) { val items = _ui.value.queue?.items ?: return; QueueOps.beforeForMoveUp(items, itemId)?.let { moveQueueItem(itemId, it.before) } }
+    fun moveDown(itemId: String) { val items = _ui.value.queue?.items ?: return; QueueOps.beforeForMoveDown(items, itemId)?.let { moveQueueItem(itemId, it.before) } }
+    fun removeQueueItem(itemId: String) = apiCall { it.queueRemove(itemId) }
+    fun retryQueueItem(itemId: String) = apiCall { it.queueRetry(itemId) }
+
+    // ---- control and remote --------------------------------------------------------------------------
+
+    fun control(action: String, value: Double? = null) {
+        val np = _ui.value.snapshot?.nowPlaying ?: return
+        val allowed = when (action) {
+            "volume_set" -> np.volume?.mode == "absolute"
+            "volume_up", "volume_down" -> np.volume?.mode == "absolute" || np.volume?.mode == "step"
+            "mute", "unmute" -> np.volume?.mode == "absolute" || np.volume?.mode == "step"
+            "seek_by" -> "seek" in np.capabilities
+            else -> action in np.capabilities
+        }
+        if (!allowed) return
+        apiCall { it.control(CommandIds.new(), action, np.itemId, value) }
+    }
+
+    fun remoteKey(key: String) {
+        if (key !in setOf("up", "down", "left", "right", "ok", "back", "home")) return
+        apiCall { it.remoteKey(key) }
+    }
+
+    fun remoteText(text: String) {
+        val ti = _ui.value.snapshot?.textInput
+        if (ti?.focused != true || !ti.authorized) return
+        apiCall { it.remoteText(text.take(512)) }
+    }
+
+    fun power(on: Boolean) = apiCall { it.power(on) }
+    fun photos(action: String, index: Int? = null, options: JsonObject? = null) = apiCall { it.photos(action, index, options) }
+
+    fun setPrivateSession(on: Boolean) {
+        settings.set("private_session", on)
+        apiCall { it.setPrivate(on) }
+    }
+
+    fun setSetting(key: String, on: Boolean) = settings.set(key, on)
+
+    // ---- history ----------------------------------------------------------------------------------------
+
+    fun replay(historyId: String) {
+        val tv = _ui.value.activeTvId ?: return
+        previewFor(tv, "From history", buildJsonObject { put("kind", "history"); put("history_id", historyId) })
+    }
+    fun deleteHistory(id: String) = apiCall { it.historyDelete(id); refreshHistory(it) }
+    fun clearHistory() = apiCall { it.historyClear(); refreshHistory(it) }
+
+    /** Reads this phone's rows; without the `history` permission the list stays empty and says so. */
+    fun loadHistory() {
+        val a = api ?: return
+        if (_ui.value.snapshot?.you?.permissions?.history == false) {
+            _ui.update { it.copy(history = HistoryUi(enabled = false, loaded = true)) }; return
+        }
+        scope.launch {
+            try { refreshHistory(a) } catch (e: CancellationException) { throw e
+            } catch (e: ApiException) {
+                if (e.code == "forbidden") _ui.update { it.copy(history = HistoryUi(enabled = false, loaded = true)) }
+            } catch (_: IOException) {}
+        }
+    }
+
+    private suspend fun refreshHistory(a: ReceiverApi) {
+        val r = a.history()
+        _ui.update { it.copy(history = HistoryUi(r.enabled, r.items, loaded = true)) }
+    }
+
+    // ---- TVs --------------------------------------------------------------------------------------------
+
+    fun setPreferred(tvId: String) = store.setPreferred(tvId)
+    fun forget(tvId: String) {
+        if (_ui.value.activeTvId == tvId) disconnect()
+        store.remove(tvId)
+        _ui.update { u -> u.copy(activeTvId = if (u.activeTvId == tvId) u.tvs.firstOrNull { it.tvId != tvId }?.tvId else u.activeTvId) }
+    }
+
+    // ---- photos (Immich, read-only) --------------------------------------------------------------------
+
+    fun loadAlbums() {
+        val a = api ?: return
+        _ui.update { it.copy(immich = it.immich.copy(loading = true, error = null)) }
+        scope.launch {
+            try {
+                val list = a.immichAlbums()
+                _ui.update { it.copy(immich = it.immich.copy(albums = list, loading = false)) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _ui.update { it.copy(immich = it.immich.copy(loading = false, error = (e as? ApiException)?.code ?: "offline")) }
+            }
+        }
+    }
+
+    fun openAlbum(id: String) {
+        val a = api ?: return
+        _ui.update { it.copy(immich = it.immich.copy(loading = true, albumId = id, selected = emptySet(), live = false)) }
+        scope.launch {
+            try {
+                val d = a.immichAlbum(id)
+                _ui.update { it.copy(immich = it.immich.copy(loading = false, albumTitle = d.album.title, items = d.items)) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _ui.update { it.copy(immich = it.immich.copy(loading = false, error = (e as? ApiException)?.code ?: "offline")) }
+            }
+        }
+    }
+
+    fun toggleAsset(id: String) = _ui.update { u ->
+        val sel = u.immich.selected.let { if (id in it) it - id else it + id }
+        u.copy(immich = u.immich.copy(selected = sel, live = u.immich.live && sel.size == u.immich.items.size))
+    }
+
+    fun selectAll(all: Boolean) = _ui.update { u ->
+        u.copy(immich = u.immich.copy(selected = if (all) u.immich.items.map { it.assetId }.toSet() else emptySet(), live = if (all) u.immich.live else false))
+    }
+
+    fun setLive(on: Boolean) = _ui.update { u ->
+        val whole = u.immich.selected.size == u.immich.items.size && u.immich.items.isNotEmpty()
+        u.copy(immich = u.immich.copy(live = on && whole))
+    }
+
+    /** Sends exactly the selected assets, in album order. A single photo goes alone. */
+    fun previewSelection() {
+        val u = _ui.value
+        val tv = u.activeTvId ?: return
+        val im = u.immich
+        val ids = im.items.map { it.assetId }.filter { it in im.selected }
+        if (ids.isEmpty()) return
+        val whole = ids.size == im.items.size
+        previewFor(tv, im.albumTitle, buildJsonObject {
+            put("kind", "immich")
+            if (whole) im.albumId?.let { put("album_id", it) }
+            put("asset_ids", JsonArray(ids.map { JsonPrimitive(it) }))
+            put("start_index", 0)
+            put("live", whole && im.live)
+        })
+    }
+
+    /** The separate, explicit whole-album slideshow. */
+    fun previewWholeAlbum(startIndex: Int = 0) {
+        val u = _ui.value
+        val tv = u.activeTvId ?: return
+        val im = u.immich
+        previewFor(tv, im.albumTitle, buildJsonObject {
+            put("kind", "immich")
+            im.albumId?.let { put("album_id", it) }
+            put("asset_ids", JsonArray(im.items.map { JsonPrimitive(it.assetId) }))
+            put("start_index", startIndex.coerceIn(0, (im.items.size - 1).coerceAtLeast(0)))
+            put("live", im.live)
+        })
+    }
+
+    // ---- local transfer --------------------------------------------------------------------------------------
+
+    fun startTransfer(item: SharedItem) {
+        val tv = _ui.value.activeTv ?: return
+        val a = api ?: run { notice("Reconnect to ${tv.name} first."); return }
+        transferJob?.cancel()
+        val meta = reader.describe(item)
+        val t = TransferUi(tvId = tv.tvId, item = item, name = meta.name, size = meta.size)
+        _ui.update { it.copy(transfer = t) }
+        transferJob = scope.launch {
+            val uploader = TransferUploader(a, reader)
+            val result = uploader.upload(item, meta) { sent, id ->
+                _ui.update { u -> u.copy(transfer = u.transfer?.copy(sent = sent, transferId = id, phase = TransferUi.Phase.SENDING)) }
+            }
+            when (result) {
+                is TransferUploader.Result.Done -> {
+                    _ui.update { u -> u.copy(transfer = u.transfer?.copy(sent = meta.size, transferId = result.transferId, phase = TransferUi.Phase.VALIDATING)) }
+                    awaitValidation(result.transferId)
+                }
+                is TransferUploader.Result.Failed ->
+                    _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.FAILED, message = result.message)) }
+            }
+        }
+    }
+
+    private suspend fun awaitValidation(transferId: String) {
+        repeat(120) {
+            val st = _ui.value.snapshot?.transfers?.firstOrNull { it.transferId == transferId }?.state
+            when (st) {
+                "ready" -> {
+                    _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.READY)) }
+                    val tv = _ui.value.activeTvId ?: return
+                    previewFor(tv, _ui.value.transfer?.name ?: "File", buildJsonObject { put("kind", "transfer"); put("transfer_id", transferId) })
+                    return
+                }
+                "failed", "canceled" -> {
+                    _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.FAILED, message = "The TV couldn’t play this file.")) }
+                    return
+                }
+            }
+            delay(500)
+        }
+        _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.FAILED, message = "The TV is still checking the file. Try again.")) }
+    }
+
+    fun cancelTransfer() {
+        transferJob?.cancel()
+        val id = _ui.value.transfer?.transferId
+        _ui.update { u -> u.copy(transfer = u.transfer?.copy(phase = TransferUi.Phase.CANCELED)) }
+        if (id != null) apiCall { it.transferDelete(id) }
+    }
+
+    fun retryTransfer() { _ui.value.transfer?.item?.let { startTransfer(it) } }
+    fun clearTransfer() { _ui.update { it.copy(transfer = null) } }
+
+    // ---- mirror --------------------------------------------------------------------------------------------
+
+    fun mirrorPhase(phase: MirrorUi.Phase, message: String? = null, mirrorId: String? = null) =
+        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId)) }
+
+    suspend fun mirrorStart(): String? {
+        val a = api ?: return null
+        return runCatching { a.mirrorStart(CommandIds.new()).mirrorId }.getOrNull()
+    }
+
+    fun mirrorStopRemote(id: String) = apiCall { it.mirrorStop(id) }
+
+    /** Signalling goes over the authenticated events socket of this same session. */
+    fun sendMirrorSignal(mirrorId: String, payload: JsonObject): Boolean {
+        val ws = socket ?: return false
+        val msg = buildJsonObject {
+            put("type", "mirror_signal"); put("mirror_id", mirrorId)
+            payload.forEach { (k, v) -> put(k, v) }
+        }
+        return ws.send(WireJson.encodeToString(JsonObject.serializer(), msg))
+    }
+
+    // ---- pairing ------------------------------------------------------------------------------------------
+
+    fun startPairing(target: PairTarget) {
+        pairJob?.cancel()
+        val share = _ui.value.pendingShare
+        reducePairing(PairingEvent.Start(target, share))
+        var seen: String? = null
+        val a = apiFactory(Endpoint(target.host, target.port, target.expectedPin, null)) { seen = it }
+        pairApi = a
+        pairJob = scope.launch {
+            try {
+                val info = a.info()
+                val tlsPin = seen ?: throw IOException("no TLS identity")
+                if (!Pin.matches(info.pin, tlsPin)) {
+                    // /info claims one key while TLS used another: someone is in the middle.
+                    _ui.update { it.copy(pairing = PairingState.IdentityMismatch(target, tlsPin, share)) }; return@launch
+                }
+                if (info.protocol != PROTOCOL_VERSION) { reducePairing(PairingEvent.NetworkFailed("protocol")); return@launch }
+                reducePairing(PairingEvent.InfoReceived(info.tvId, info.name, tlsPin, info.pairing == "available"))
+                if (target.offer != null && _ui.value.pairing is PairingState.Contacting) {
+                    val start = a.pairStart(PairStartBody(deviceName(), offer = target.offer, clientNonce = nonce()))
+                    reducePairing(PairingEvent.Started(start.pairingId, start.confirmCode, start.expiresAt))
+                    pollPairing(a, start.pairingId)
+                }
+            } catch (e: ApiException) { reducePairing(PairingEvent.StartRejected(e.code, e.message))
+            } catch (e: SSLException) {
+                if (e.isPinMismatch()) _ui.update { it.copy(pairing = PairingState.IdentityMismatch(target, "", share)) }
+                else reducePairing(PairingEvent.NetworkFailed(e.message ?: ""))
+            } catch (e: IOException) { reducePairing(PairingEvent.NetworkFailed(e.message ?: "")) }
+        }
+    }
+
+    fun confirmIdentity() {
+        reducePairing(PairingEvent.IdentityConfirmed)
+        // From here every request is pinned to the key the person just checked.
+        val s = _ui.value.pairing as? PairingState.NeedCode ?: return
+        pairApi = apiFactory(Endpoint(s.target.host, s.target.port, s.pin, null)) {}
+    }
+
+    fun submitCode(input: String) {
+        reducePairing(PairingEvent.CodeEntered(input))
+        val s = _ui.value.pairing as? PairingState.NeedCode ?: return
+        val code = PairingCode.normalize(input) ?: return
+        val a = pairApi ?: return
+        pairJob?.cancel()
+        pairJob = scope.launch {
+            try {
+                val clientNonce = nonce()
+                val start = a.pairStart(PairStartBody(deviceName(), code = code, clientNonce = clientNonce))
+                reducePairing(PairingEvent.Started(start.pairingId, start.confirmCode, start.expiresAt,
+                    expectedCode = BoundCode.compute(code, s.pin, clientNonce)))
+                if (_ui.value.pairing is PairingState.IdentityMismatch) { runCatching { a.pairCancel(start.pairingId) }; return@launch }
+                pollPairing(a, start.pairingId)
+            } catch (e: ApiException) { reducePairing(PairingEvent.StartRejected(e.code, e.message))
+            } catch (e: IOException) { reducePairing(PairingEvent.NetworkFailed(e.message ?: "")) }
+        }
+    }
+
+    private suspend fun pollPairing(a: ReceiverApi, pairingId: String) {
+        while (_ui.value.pairing is PairingState.Waiting) {
+            val r = try { a.pairPoll(pairingId) } catch (e: IOException) { delay(2_000); continue }
+            reducePairing(PairingEvent.Polled(r.state, r.deviceId, r.token))
+        }
+        val done = _ui.value.pairing
+        if (done is PairingState.Approved) {
+            store.add(done.tvId, done.name, done.host, done.port, done.pin, done.deviceId, done.token)
+            // Connect to the new TV now, not once the store's update has reached the UI state.
+            _ui.update { it.copy(tvs = store.tvs.value) }
+            selectTv(done.tvId)
+        }
+    }
+
+    fun cancelPairing() {
+        val s = _ui.value.pairing
+        pairJob?.cancel()
+        if (s is PairingState.Waiting) { val a = pairApi; scope.launch { runCatching { a?.pairCancel(s.pairingId) } } }
+        reducePairing(PairingEvent.Cancel)
+    }
+
+    /** After approval the pending share resumes; this hands it over exactly once. */
+    fun takeApprovedShare(): PendingShare? {
+        val s = _ui.value.pairing as? PairingState.Approved ?: return null
+        val share = s.pendingShare
+        _ui.update { it.copy(pairing = PairingState.Idle(), pendingShare = share) }
+        return share
+    }
+
+    fun resetPairing() = _ui.update { it.copy(pairing = PairingState.Idle(it.pairing.pendingShare ?: it.pendingShare)) }
+
+    private fun reducePairing(e: PairingEvent) = _ui.update { it.copy(pairing = PairingMachine.reduce(it.pairing, e)) }
+
+    // ---- helpers ---------------------------------------------------------------------------------------------
+
+    private fun apiCall(block: suspend (ReceiverApi) -> Unit) {
+        val a = api ?: run { notice("Not connected."); return }
+        scope.launch {
+            try { block(a) } catch (e: CancellationException) { throw e
+            } catch (e: ApiException) {
+                if (e.code == "unauthorized") _ui.value.activeTv?.let { onRevoked(it) }
+                else notice(friendly(e))
+            } catch (e: IOException) { notice("Couldn’t reach the TV.") }
+        }
+    }
+
+    private fun friendly(e: ApiException) = when (e.code) {
+        "forbidden" -> "This phone doesn’t have permission for that on this TV."
+        "unsupported" -> "The current player doesn’t support that."
+        "rate_limited" -> "Slow down a moment, then try again."
+        else -> e.message
+    }
+
+    fun notice(text: String?) = _ui.update { it.copy(notice = text) }
+
+    private fun nonce(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+
+    /** True when the snapshot says the interrupt permission would make the primary action "Play now". */
+    fun primaryFor(actions: List<String>) = ActionLabels.primary(actions, _ui.value.snapshot?.you?.permissions?.interrupt ?: "ask")
+}
