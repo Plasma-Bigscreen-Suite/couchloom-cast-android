@@ -1,0 +1,171 @@
+package io.github.plasmabigscreensuite.couchloomcast.integration
+
+import io.github.plasmabigscreensuite.couchloomcast.app.AppController
+import io.github.plasmabigscreensuite.couchloomcast.app.Connection
+import io.github.plasmabigscreensuite.couchloomcast.app.TransferUi
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.PairTarget
+import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
+import io.github.plasmabigscreensuite.couchloomcast.store.Settings
+import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
+import io.github.plasmabigscreensuite.couchloomcast.testing.MemoryPrefs
+import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
+import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceMeta
+import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceReader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
+
+/**
+ * The phone's whole network stack and controller against a receiver on loopback: real TLS with key
+ * pinning, real HTTP and the real events socket. One phone pairs, casts, loses its connection, catches up,
+ * meets a queue changed elsewhere, sends a file, signals a mirror session, and is finally removed.
+ */
+class ReceiverFlowTest {
+    private val tv = FakeReceiver()
+    private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + main)
+    private val store = TvStore(MemoryPrefs(), PlainSealer())
+    private val file = ByteArray(150_000) { (it % 251).toByte() }
+    private val reader = object : SourceReader {
+        override fun describe(item: SharedItem) = SourceMeta("clip.mp4", file.size.toLong(), "video/mp4")
+        override fun open(item: SharedItem) = ByteArrayInputStream(file)
+    }
+    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) }
+
+    @After fun end() { scope.cancel(); main.close(); tv.close() }
+
+    /** Runs on the controller's thread, as the Activity does on the main thread. */
+    private fun <T> onMain(block: () -> T): T = runBlocking(main) { block() }
+
+    private fun eventually(what: String, check: () -> Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (!check()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("Timed out waiting for $what: ${ui.connection} ${ui.commands} ${ui.queue} ${ui.transfer} ${tv.log}")
+            Thread.sleep(20)
+        }
+    }
+
+    private val ui get() = c.ui.value
+
+    private fun pair() {
+        // The TV's QR: address, id, pin and a one-time offer.
+        onMain { c.startPairing(PairTarget(tv.tvId, "Living Room TV", tv.host, tv.port, tv.pin, offer = "offer-7KQ4MXD2")) }
+        eventually("the TV to show the confirm code") { ui.pairing is PairingState.Waiting }
+        assertEquals("7KQ4-MXD2", (ui.pairing as PairingState.Waiting).confirmCode)
+        tv.approve()
+        eventually("pairing to finish and the socket to open") { ui.connection == Connection.Online }
+        onMain { c.acquire() }
+    }
+
+    @Test fun pairCastReconnectConflictTransferMirrorAndRevoke() {
+        pair()
+        val paired = store.tvs.value.single()
+        assertEquals(tv.tvId, paired.tvId)
+        assertEquals("fixture-token-d-1", store.token(paired))
+        assertEquals(tv.revision, ui.snapshot!!.revision)
+
+        // Preview, then queue it: the response and the TV's events agree.
+        onMain { c.previewLink(tv.tvId, "https://youtu.be/ALPINELIGHT?t=734") }
+        eventually("the preview") { ui.preview?.resolve != null }
+        onMain { c.send("queue") }
+        eventually("the cast to be confirmed") { ui.commands.singleOrNull()?.phase == OutgoingCommand.Phase.CONFIRMED }
+        eventually("the queue event") { ui.queue!!.items.size == 2 }
+        assertEquals("Alpine Light", ui.queue!!.items.last().media.title)
+        assertEquals(tv.revision, ui.snapshot!!.revision)
+
+        // The link fails while the next cast is sent: the TV queues it but the phone hears nothing. After reconnecting it asks and adopts it.
+        tv.linkDown = true
+        onMain { c.previewLink(tv.tvId, "https://youtu.be/ALPINELIGHT?t=734") }
+        eventually("the second preview") { ui.preview?.resolve != null }
+        onMain { c.send("queue") }
+        eventually("the cast to be uncertain") { ui.commands.any { it.phase == OutgoingCommand.Phase.UNCERTAIN } }
+        val lost = ui.commands.first { it.phase == OutgoingCommand.Phase.UNCERTAIN }.commandId
+        tv.linkDown = false
+        tv.dropSockets()
+        eventually("reconnect and reconcile") { ui.connection == Connection.Online && ui.commands.first { it.commandId == lost }.phase == OutgoingCommand.Phase.CONFIRMED }
+        assertTrue(tv.log.toString(), "GET /api/v1/commands/$lost" in tv.log)
+        assertEquals("one queue entry per intent, however many tries", 3, ui.queue!!.items.size)
+
+        // Someone reorders the queue on the TV; the phone's move is refused and it takes the TV's order.
+        val tvOrder = ui.queue!!.items.map { it.itemId }.reversed()
+        tv.reverseQueueQuietly()
+        onMain { c.moveDown(ui.queue!!.items.first().itemId) }
+        eventually("the conflict") { ui.queue!!.notice != null }
+        assertEquals(tvOrder, ui.queue!!.items.map { it.itemId })
+        assertEquals(tv.revision, ui.queue!!.revision)
+        // With the TV's revision the next move goes through, and the queue event confirms it.
+        onMain { c.moveDown(tvOrder.first()) }
+        eventually("the move") { ui.queue!!.items.map { it.itemId } == listOf(tvOrder[1], tvOrder[0], tvOrder[2]) && !ui.queue!!.isPending }
+
+        // A file goes over in chunks; when the TV says it's ready the preview opens for it.
+        onMain { c.closePreview(); c.startTransfer(SharedItem("content://media/1", "video/mp4", null, null)) }
+        eventually("the transfer to be checked and previewed") { ui.transfer?.phase == TransferUi.Phase.READY && ui.preview?.resolve != null }
+        assertArrayEquals(file, tv.received)
+        assertEquals(3, tv.log.count { it == "PUT /api/v1/transfers/t-1" })
+
+        // Mirror signalling rides the same authenticated socket.
+        val mirrorId = runBlocking(main) { c.mirrorStart() }!!
+        val answer = runBlocking {
+            withTimeout(10_000) {
+                val waiting = async { c.mirrorSignals.first() }
+                yield()
+                while (!waiting.isCompleted) {
+                    onMain { c.sendMirrorSignal(mirrorId, buildJsonObject { put("sdp", buildJsonObject { put("type", "offer"); put("sdp", "v=0") }) }) }
+                    delay(200)
+                }
+                waiting.await()
+            }
+        }
+        assertEquals(mirrorId, answer["mirror_id"]!!.jsonPrimitive.content)
+        assertEquals("answer", answer["sdp"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("offer", tv.fromPhone.first()["sdp"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+
+        // The owner removes this phone: the socket says so and the phone stops.
+        eventually("the phone to be caught up") { ui.snapshot!!.revision == tv.revision }
+        tv.revoke()
+        eventually("revocation") { ui.connection == Connection.Revoked }
+        assertTrue(store.tvs.value.single().revoked)
+        onMain { c.retryConnection() }
+        assertEquals(Connection.Revoked, ui.connection)
+    }
+
+    @Test fun aSignedOutRequestIsRefusedAndMeansRemoved() {
+        // A token the TV doesn't know (it was revoked while the phone was away).
+        store.add(tv.tvId, "Living Room TV", tv.host, tv.port, tv.pin, "d-9", "stale-token")
+        eventually("the TV to be listed") { ui.tvs.isNotEmpty() }
+        onMain { c.selectTv(tv.tvId) }
+        eventually("removal") { ui.connection == Connection.Revoked }
+        assertTrue(tv.log.toString(), "GET /api/v1/events" in tv.log)
+        assertTrue(store.tvs.value.single().revoked)
+    }
+
+    @Test fun anotherKeyAtTheAddressIsNeverTrusted() {
+        store.add(tv.tvId, "Living Room TV", tv.host, tv.port, "A".repeat(43), "d-1", "fixture-token-d-1")
+        eventually("the TV to be listed") { ui.tvs.isNotEmpty() }
+        onMain { c.selectTv(tv.tvId) }
+        eventually("the identity change") { ui.connection == Connection.IdentityChanged }
+        assertTrue(store.tvs.value.single().identityChanged)
+        assertTrue("nothing was sent to the impostor", tv.log.isEmpty())
+    }
+}

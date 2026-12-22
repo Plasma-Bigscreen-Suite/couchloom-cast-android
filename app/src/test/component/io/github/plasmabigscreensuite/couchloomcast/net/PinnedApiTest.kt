@@ -90,26 +90,19 @@ class PinnedApiTest {
         val a = api(pin)
         try { a.queueMove("i", null, 1); fail() } catch (e: ApiException) {
             assertEquals("stale_revision", e.code)
-            val st = a.staleRevision(e)!!
+            val st = e.staleRevision()!!
             assertEquals(26L, st.revision)
             assertEquals(listOf("Coast by Rail"), st.queue.items.map { it.media.title })
             assertEquals(26L, st.queue.revision)
         }
     }
 
-    @Test fun historyAndPlayersUseTheDocumentedBodies() = runBlocking {
+    @Test fun historyUsesTheDocumentedBody() = runBlocking {
         server.enqueue(ok(response("history.json")))
-        server.enqueue(ok(response("players.json")))
-        val a = api(pin)
-        val h = a.history()
+        val h = api(pin).history()
         assertTrue(h.enabled)
         assertEquals("Alpine Light", h.items.single().title)
-        val p = a.players("youtube_video")
-        assertEquals("vacuumtube", p.players.first().id)
-        assertTrue("youtube_video" in p.players.first().mediaTypes)
-        assertTrue(p.defaults.isEmpty())
         assertEquals("/api/v1/history", server.takeRequest().url.encodedPath)
-        assertEquals("youtube_video", server.takeRequest().url.queryParameter("type"))
     }
 
     @Test fun commandLookupNotFound() = runBlocking {

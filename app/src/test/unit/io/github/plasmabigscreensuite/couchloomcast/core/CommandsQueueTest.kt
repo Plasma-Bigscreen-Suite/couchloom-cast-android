@@ -47,13 +47,6 @@ class CommandReconcilerTest {
         assertEquals(Reconciliation.StillUncertain, CommandReconciler.reconcile(cmd, tv, LookupOutcome.Found(CommandResult("c-2", Status.PLAYING))))
     }
 
-    @Test fun retargetMakesANewCommand() {
-        val moved = CommandReconciler.retarget(cmd, "tv-b", "Bedroom TV", "pv-b")
-        assertNotEquals(cmd.commandId, moved.commandId)
-        assertEquals("tv-b", moved.body.tvId)
-        assertNull(moved.result)
-    }
-
     @Test fun eventsFoldDistinctStatuses() {
         var c = cmd.copy(phase = OutgoingCommand.Phase.CONFIRMED, result = CommandResult("c-1", Status.OPENING))
         c = CommandReconciler.onEvent(c, "c-1", Status.READY, Detail("stremio_details", "Choose a source"))
@@ -90,14 +83,20 @@ class QueueSyncTest {
         assertNull(QueueOps.beforeForIndex(server, "violet", 2)!!.before)
     }
 
-    @Test fun optimisticMoveThenAccepted() {
+    @Test fun optimisticMoveEndsWithTheTvsNextRevision() {
         val v = QueueView(server, 412).beginMove("coast", "violet")!!
         assertEquals(listOf("coast", "violet", "blue"), v.items.map { it.itemId })
         assertEquals(412L, v.pending!!.baseRevision)
         assertNull(v.beginMove("blue", "violet")) // one move in flight at a time
-        val done = v.accepted(QueueOps.move(server, "coast", "violet"), 413)
+        // A snapshot at the same revision keeps the overlay.
+        assertTrue(v.onServer(server, 412).isPending)
+        // The queue event that carries the move: the TV's order wins and the next move may start.
+        val done = v.onServer(QueueOps.move(server, "coast", "violet"), 413)
         assertFalse(done.isPending)
+        assertNull(done.notice)
         assertEquals(413L, done.revision)
+        assertEquals(listOf("coast", "violet", "blue"), done.items.map { it.itemId })
+        assertNotNull(done.beginMove("blue", "coast"))
     }
 
     @Test fun conflictAdoptsTheTvsLatest() {

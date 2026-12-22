@@ -1,0 +1,89 @@
+package io.github.plasmabigscreensuite.couchloomcast
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.provider.OpenableColumns
+import android.net.Uri
+import android.os.Looper
+import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
+import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
+import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
+import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
+import io.github.plasmabigscreensuite.couchloomcast.testing.FakeReceiverApi
+import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
+import kotlinx.serialization.json.JsonObject
+import org.robolectric.Shadows.shadowOf
+
+const val TEST_PIN = "q3Vt8bW1fixtureZp0Lk7Hn2xYcR5sDmA9eJ4uGvT6o"
+
+/** The app with its platform edges replaced: a scripted TV, a recording mirror transport, a plain sealer. */
+class TestApp : CouchloomApplication() {
+    val api = FakeReceiverApi()
+    val transport = FakeMirrorTransport()
+    val endpoints = mutableListOf<Endpoint>()
+
+    override fun newSealer(): TokenSealer = PlainSealer()
+    override fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi { endpoints += endpoint; return api }
+    override fun newMirrorTransport(context: Context): MirrorTransport { transport.created++; return transport }
+
+    /** Pairs the fixture TV at [host]:[port] and connects to it. */
+    fun pair(host: String = "192.0.2.10", port: Int = 8771, pin: String = TEST_PIN, connect: Boolean = true): PairedTv {
+        val tv = store.add(api.snapshot.tv.id, "Living Room TV", host, port, pin, "d-1", "tok-1")
+        idle()
+        if (connect) { controller.selectTv(tv.tvId); idle() }
+        return tv
+    }
+}
+
+/** Runs what is due on the main looper (the app's coroutines run there). */
+fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+/** Records what the mirror service asks of the transport and lets a test answer for the link. */
+class FakeMirrorTransport : MirrorTransport {
+    val calls = mutableListOf<String>()
+    val signals = mutableListOf<JsonObject>()
+    var created = 0
+    var result: Intent? = null
+    lateinit var send: (JsonObject) -> Boolean
+    lateinit var onEvent: (MirrorTransport.Event) -> Unit
+
+    override fun start(projectionResult: Intent, width: Int, height: Int, send: (JsonObject) -> Boolean, onEvent: (MirrorTransport.Event) -> Unit) {
+        calls += "start ${width}x$height"; result = projectionResult; this.send = send; this.onEvent = onEvent
+    }
+    override fun onSignal(signal: JsonObject) { signals += signal }
+    override fun resize(width: Int, height: Int) { calls += "resize ${width}x$height" }
+    override fun stop() { calls += "stop" }
+}
+
+/** Answers content types by file extension, like a media provider; `/boom` fails. */
+class TypedProvider : ContentProvider() {
+    override fun onCreate() = true
+    override fun getType(uri: Uri): String? {
+        val p = uri.path ?: return null
+        if (p.endsWith("/boom")) throw SecurityException("no grant")
+        return when (p.substringAfterLast('.', "")) {
+            "mp4" -> "video/mp4"; "jpg" -> "image/jpeg"; "mp3" -> "audio/mpeg"; "txt" -> "text/plain"; else -> null
+        }
+    }
+    /** Name and size by file name: `gone*` has no cursor, `empty*` no row, `unsized*` no size, `huge*` 9 GB, others 1000 bytes. */
+    override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? {
+        val name = uri.lastPathSegment ?: return null
+        if (name == "boom") throw SecurityException("no grant")
+        if (name.startsWith("gone")) return null
+        val c = MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+        if (name.startsWith("empty")) return c
+        val size: Long? = when { name.startsWith("unsized") -> null; name.startsWith("huge") -> 9L shl 30; else -> 1000L }
+        c.addRow(arrayOf<Any?>(name, size))
+        return c
+    }
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
+
+    companion object { const val AUTHORITY = "media.test" }
+}

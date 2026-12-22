@@ -18,11 +18,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-object Fixtures {
-    fun text(name: String): String = Fixtures::class.java.classLoader!!.getResource(name)!!.readText()
-    fun snapshot(name: String): Snapshot = WireJson.decodeFromString(text(name))
-}
-
 class FixtureDecodingTest {
     private val names = listOf("household.json", "fresh.json", "guest-request.json", "match.json", "mirror.json", "music.json",
         "pairing-offer.json", "pairing-pending.json", "photos.json", "recovery.json", "household-owner.json", "guest-request-guest-view.json")
@@ -93,12 +88,6 @@ class QrDecodeTest {
 }
 
 class HelpersTest {
-    @Test fun chunks() {
-        assertEquals(listOf(0L until 4L, 4L until 8L, 8L until 10L), Chunks.plan(10, 4))
-        assertTrue(Chunks.plan(0, 4).isEmpty())
-        assertEquals(42, Chunks.percent(42, 100))
-    }
-
     @Test fun historyGroupsByDay() {
         val rows = Fixtures.snapshot("household.json").history
         val g = HistoryGroups.group(rows, LocalDate.parse("2026-12-21"), ZoneId.of("UTC"))

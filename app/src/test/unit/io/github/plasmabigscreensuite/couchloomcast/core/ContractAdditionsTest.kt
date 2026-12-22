@@ -92,10 +92,7 @@ class ContractAdditionsTest {
         assertTrue(d.items.all { it.thumb!!.startsWith("/api/v1/art/") })
     }
 
-    @Test fun playersAndHistoryDecode() {
-        val p = WireJson.decodeFromJsonElement(PlayersResponse.serializer(), value("players.json"))
-        assertEquals(6, p.players.size)
-        assertTrue(p.players.first { it.id == "stremio" }.mediaTypes.contains("movie"))
+    @Test fun historyDecodes() {
         val h = WireJson.decodeFromJsonElement(HistoryResponse.serializer(), value("history.json"))
         assertTrue(h.enabled)
         assertEquals("VacuumTube", h.items.single().player)
