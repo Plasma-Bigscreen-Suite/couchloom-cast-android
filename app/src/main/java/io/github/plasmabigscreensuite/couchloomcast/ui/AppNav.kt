@@ -232,7 +232,7 @@ fun CouchloomNav(
                     else {
                         scanError = null
                         val d = discovered.firstOrNull { it.tvId == qr.tvId }
-                        val t = PairTarget(qr.tvId, d?.name ?: "your TV", d?.host ?: qr.host, d?.port ?: Discovery.DEFAULT_PORT, qr.pin, d?.fp, qr.offer)
+                        val t = PairTarget(qr.tvId, d?.name ?: "your TV", d?.host ?: qr.host, d?.port ?: qr.port ?: Discovery.DEFAULT_PORT, qr.pin, d?.fp, qr.offer)
                         pairTarget = t; controller.startPairing(t); go(Routes.PAIRING)
                     }
                 })
@@ -300,7 +300,7 @@ fun CouchloomNav(
                     onMoveUp = controller::moveUp, onMoveDown = controller::moveDown,
                     onMoveTo = { id, to -> q?.items?.let { io.github.plasmabigscreensuite.couchloomcast.core.QueueOps.beforeForIndex(it, id, to) }?.let { controller.moveQueueItem(id, it.before) } },
                     onRemove = controller::removeQueueItem, onRetry = controller::retryQueueItem, onAddLink = { go(Routes.LINK) },
-                    onPeople = { controller.notice(q?.items?.mapNotNull { it.sender?.name }?.distinct()?.joinToString(", ")?.let { "Added by $it" } ?: "No one yet") },
+                    onPeople = { controller.notice(q?.items?.mapNotNull { it.sender?.name }?.distinct()?.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "Added by $it" } ?: "No one yet") },
                     onDest = ::tab)
             }
             composable(Dest.More.route) {
