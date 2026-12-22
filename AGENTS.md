@@ -31,3 +31,23 @@ Read `README.md` and `docs/SCREENS.md` first.
   New releases arrive only through Dependabot, after its 7-day cooldown.
 - Reporting stays read-only: report jobs read and comment, they never change the repository.
 - The required check is `report / CI passed`; keep the job id `report` in `ci.yml`.
+- 100% combined line coverage, gated in CI (`gates: combined=100`). No coverage exclusions without
+  a one-line reason next to them (`coverageExcludes` in `app/build.gradle.kts`) and a row in
+  `docs/COVERAGE.md`; only code that cannot run off a device may be excluded.
+
+## Test levels
+
+Each level is its own directory under `app/src/test/` and its own CI job
+(`-Pcouchloom.testLevel=<level>`); shared fakes live in `app/src/test/support/`.
+
+- **unit** (`unit/`): pure Kotlin logic, no Android framework: core models, parsing, reducers,
+  state machines.
+- **component** (`component/`): one part with its framework, under Robolectric or with real local
+  sockets: Compose screens through `createComposeRule`, the app controller with a scripted
+  receiver API, the pinned client against a local TLS server, the Activity, services, discovery,
+  the Keystore sealer, QR and transfer.
+- **integration** (`integration/`): the network stack and the controller end to end against
+  `FakeReceiver`, which speaks the contract's JSON from `contract/fixtures` over real TLS and the
+  events WebSocket on loopback.
+
+Every test asserts behaviour. Code no path reaches is deleted rather than covered.

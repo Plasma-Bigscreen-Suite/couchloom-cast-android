@@ -1,7 +1,7 @@
 # Phone screens
 
 Every phone screen the Android app implements is rendered by
-`app/src/test/java/io/github/plasmabigscreensuite/couchloomcast/screens/ScreenshotTest.kt` at
+`app/src/test/component/io/github/plasmabigscreensuite/couchloomcast/screens/ScreenshotTest.kt` at
 390 × 844 dp, 3x (1170 × 2532 px), the size of the references in `design/Phone/`. The tests use
 Robolectric native graphics and Roborazzi, and take their data from `contract/fixtures/` and
 pictures from `design/Artwork/`.

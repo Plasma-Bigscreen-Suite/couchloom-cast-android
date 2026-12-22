@@ -74,21 +74,19 @@ Setting only some of the four secrets fails the release build. Keep using the sa
 ## Tests
 
 ```sh
-./gradlew :app:testDebugUnitTest --tests 'io.github.plasmabigscreensuite.couchloomcast.core.*' \
-                                 --tests 'io.github.plasmabigscreensuite.couchloomcast.net.*'
+./gradlew :app:testDebugUnitTest :app:coverageReport    # every level, with the combined coverage report
+./gradlew :app:testDebugUnitTest -Pcouchloom.testLevel=unit         # or component, or integration
 ```
 
-The JVM unit tests cover:
+The tests run on the JVM in three levels, each in its own directory under `app/src/test/`:
 
-- link and start-time parsing (`t=734`, `start=`, `12m14s`)
-- share intent validation
-- the pairing QR, code entry and pairing state machine
-- SPKI pin checks
-- command reconciliation after a lost connection
-- queue conflicts
-- the snapshot and event reducer
+- **unit**: pure Kotlin. Link and start-time parsing (`t=734`, `start=`, `12m14s`), share intent validation, the pairing QR, code entry and pairing state machine, SPKI pin checks, command reconciliation after a lost connection, queue conflicts, and the snapshot and event reducer.
+- **component**: one part with its framework, under Robolectric or with real local sockets. Every screen and the navigation, the app controller, the pinned client and events socket against a local TLS server, the Activity's shares, pickers and permissions, discovery, the Keystore token sealer, the media session, mirroring, QR scanning and file transfer.
+- **integration**: the network stack and the app controller against a receiver on loopback that speaks the contract's JSON over real TLS and WebSocket: pair, cast, reconnect and reconcile, queue conflict, file transfer, mirror signalling and revocation.
 
-The network tests use a local TLS server with its own certificate, so pin checks run against a real handshake. They do not use the machine's session bus, display, home directory or services.
+CI gates the combined line coverage of the three at 100%. `docs/COVERAGE.md` describes the levels and lists the few files left out (code that needs a real camera or libwebrtc) with the reason for each.
+
+The network tests use a local TLS server with its own certificate, so pin checks run against a real handshake. No test uses the machine's session bus, display, home directory or services.
 
 Screenshot tests render every phone screen from `contract/fixtures` and `design/Artwork` at 390×844 dp, 3x. They use Robolectric with native graphics and Roborazzi:
 
@@ -107,7 +105,7 @@ graphics renders slightly differently on macOS and Linux (0.3–1.9% of each scr
 screen ID to its composable, fixture and test, and lists the remaining differences from the
 references.
 
-Robolectric downloads its Android runtime jar (API 33) the first time. To run offline, point it at a folder that already holds `android-all-instrumented-13-robolectric-9030017-i7.jar`:
+Robolectric downloads its Android runtime jars (API 29, 33 and 34) the first time. To run offline, point it at a folder that already holds the matching `android-all-instrumented-*` jars:
 
 ```sh
 -Pcouchloom.robolectricDir=/path/to/folder
@@ -165,6 +163,7 @@ sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast chec
 | `app/src/main/java/…/mirror` | MediaProjection plus WebRTC screen mirroring. |
 | `app/src/main/java/…/transfer` | Chunked local file transfer. |
 | `app/src/main/java/…/qr` | CameraX and ZXing QR scanning. |
+| `docs/COVERAGE.md` | Test levels, the coverage gate and its exclusions. |
 | `docs/DEVICE-CHECKS.md` | Behaviour that only a real phone can confirm, with the manual check for each. |
 | `docs/screens/` | Recorded phone screens (`-Proborazzi.test.record=true`) and `compare/` sheets against the references. |
 | `docs/SCREENS.md` | Screen ID → composable, fixture and test, and the remaining differences. |
