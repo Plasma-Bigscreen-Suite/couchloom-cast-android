@@ -26,10 +26,6 @@ data class QueueView(
         return copy(pending = PendingMove(itemId, before, revision), notice = null)
     }
 
-    /** The TV accepted: adopt its queue (from the response or the next event). */
-    fun accepted(latest: List<QueueItem>, newRevision: Long): QueueView =
-        QueueView(latest, maxOf(newRevision, revision))
-
     /** The TV refused with stale_revision and sent its current queue. */
     fun conflicted(latest: List<QueueItem>, newRevision: Long): QueueView =
         QueueView(latest, maxOf(newRevision, revision), pending = null,
@@ -37,12 +33,17 @@ data class QueueView(
 
     fun failed(message: String): QueueView = copy(pending = null, notice = message)
 
-    /** A snapshot or queue event arrived. A pending move whose item vanished is moot. */
+    /**
+     * A snapshot or queue event arrived. A revision newer than the move's base is the TV's answer
+     * (the move applied, or another change overtook it): its order wins and the overlay ends. A
+     * pending move whose item vanished is moot.
+     */
     fun onServer(latest: List<QueueItem>, newRevision: Long): QueueView {
         if (newRevision < revision) return this
-        val p = pending?.takeIf { pm -> latest.any { it.itemId == pm.itemId } }
+        val gone = pending != null && latest.none { it.itemId == pending.itemId }
+        val p = pending?.takeIf { !gone && newRevision <= it.baseRevision }
         return copy(server = latest, revision = newRevision, pending = p,
-            notice = if (pending != null && p == null) "That item left the queue on the TV." else notice)
+            notice = if (gone) "That item left the queue on the TV." else notice)
     }
 }
 
