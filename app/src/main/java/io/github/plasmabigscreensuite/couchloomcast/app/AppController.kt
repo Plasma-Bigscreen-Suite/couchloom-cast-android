@@ -671,6 +671,8 @@ class AppController(
         val done = _ui.value.pairing
         if (done is PairingState.Approved) {
             store.add(done.tvId, done.name, done.host, done.port, done.pin, done.deviceId, done.token)
+            // Connect to the new TV now, not once the store's update has reached the UI state.
+            _ui.update { it.copy(tvs = store.tvs.value) }
             selectTv(done.tvId)
         }
     }
