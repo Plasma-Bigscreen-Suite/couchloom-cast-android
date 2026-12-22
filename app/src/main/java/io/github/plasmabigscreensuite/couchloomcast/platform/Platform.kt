@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -38,8 +39,21 @@ object ShareIntents {
         )
     }
 
-    fun withTypes(context: Context, input: ShareInput): ShareInput =
-        input.copy(items = input.items.map { it.copy(mimeType = it.mimeType ?: runCatching { context.contentResolver.getType(Uri.parse(it.uri)) }.getOrNull()) })
+    /** Fills in each stream's type, name and size from its provider, so intake can refuse what can't be sent. */
+    fun withDetails(context: Context, input: ShareInput): ShareInput = input.copy(items = input.items.map { item ->
+        val uri = Uri.parse(item.uri)
+        val type = item.mimeType ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        val (name, size) = if (item.displayName != null && item.size != null) item.displayName to item.size else runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (!c.moveToFirst()) null else {
+                    val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getString)
+                    val z = c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getLong)
+                    n to z
+                }
+            }
+        }.getOrNull() ?: (null to null)
+        item.copy(mimeType = type, displayName = item.displayName ?: name, size = item.size ?: size)
+    })
 }
 
 /** Pinned and sharing shortcuts: remote, link sender and the preferred room. */

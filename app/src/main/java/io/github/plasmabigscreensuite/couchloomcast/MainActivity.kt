@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         i ?: return
         when (i.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-                val input = ShareIntents.read(i)?.let { ShareIntents.withTypes(this, it) } ?: return
+                val input = ShareIntents.read(i)?.let { ShareIntents.withDetails(this, it) } ?: return
                 when (val out = ShareIntake.evaluate(input)) {
                     is ShareOutcome.Accepted -> {
                         // Sharing shortcut to a specific TV preselects it; the person still reviews on P08.
