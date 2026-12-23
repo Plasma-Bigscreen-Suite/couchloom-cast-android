@@ -443,6 +443,43 @@ class QuickShareControllerTest {
         assertEquals(1, h.ui.commands.size)
     }
 
+    /** A lost cast the TV says it doesn't know, sent again and refused with [code]. */
+    private fun TestScope.refusedAgain(code: String): H = h().also { h ->
+        h.api.fail["command"] = { IOException("reset") }
+        h.api.fail["commandStatus"] = { apiError("not_found", 404) }
+        h.share(netflix)
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals(CastStage.NOT_RECEIVED, h.ui.quickStage)
+        h.api.fail["command"] = { apiError(code, 409) }
+    }
+
+    @Test fun aSecondTryTheTvAlreadyHasIsNotAFailure() = runTest {
+        val h = refusedAgain("conflict")
+        h.api.fail.remove("commandStatus")
+        h.api.onCommandStatus = { CommandResult(it, Status.OPENING) }
+        h.c.quickRetry(); runCurrent()
+        assertEquals("the TV says how far it is", CastStage.OPENING, h.ui.quickStage)
+        h.api.onCommandStatus = { CommandResult(it, Status.PLAYING) }
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals("and is followed", CastStage.PLAYING, h.ui.quickStage)
+        assertEquals(2, h.commands.size)
+    }
+
+    private fun TestScope.staysInDoubt(code: String) {
+        val h = refusedAgain(code)
+        h.c.quickRetry(); runCurrent()
+        assertEquals(CastStage.UNCONFIRMED, h.ui.quickStage)
+        h.c.quickRetry(); advanceTimeBy(AppController.CONFIRM_LIMIT_MS); runCurrent()
+        assertEquals("no third try", 2, h.commands.size)
+        // Late news still counts.
+        h.api.emit(h.event(Status.READY)); runCurrent()
+        assertEquals(CastStage.READY, h.ui.quickStage)
+    }
+
+    @Test fun anIdTheTvUsedButWontDescribeStaysInDoubt() = runTest { staysInDoubt("conflict") }
+
+    @Test fun aSecondTryWithAnExpiredPreviewStaysInDoubt() = runTest { staysInDoubt("expired") }
+
     @Test fun retryNeedsAShareAndAConnection() = runTest {
         val h = h()
         h.c.quickRetry(); h.c.quickOpenLink()

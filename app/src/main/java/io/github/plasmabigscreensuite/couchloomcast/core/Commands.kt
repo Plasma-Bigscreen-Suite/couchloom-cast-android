@@ -17,6 +17,8 @@ data class OutgoingCommand(
     val players: Map<String, String> = emptyMap(),
     /** The TV was asked for a while and never said how this ended. Any later word from it clears this. */
     val unconfirmed: Boolean = false,
+    /** It went out before and may have reached the TV then. */
+    val resent: Boolean = false,
 ) {
     enum class Phase {
         /** Request written, no answer yet. */
@@ -25,7 +27,10 @@ data class OutgoingCommand(
         UNCERTAIN,
         /** The TV has it; [result] is the TV's outcome. */
         CONFIRMED,
-        /** Reconciled as never received: the person decides whether to send it again. */
+        /**
+         * The TV doesn't know it. Most likely it never arrived, but the TV also answers so about a cast from
+         * before this phone was paired again and about very old ones: the person decides whether to send it again.
+         */
         NOT_RECEIVED,
         /** The TV refused it (permission, conflict, invalid). */
         REJECTED,
@@ -43,7 +48,7 @@ object CommandIds {
 /** What the app should do after looking up an uncertain command on reconnect. */
 sealed interface Reconciliation {
     data class Known(val result: CommandResult) : Reconciliation
-    /** The TV never saw it. Show P22 with "Not sent" and wait for the person. */
+    /** The TV doesn't know it. Say so and wait for the person. */
     data object AskBeforeResend : Reconciliation
     /** The connected TV is not the one the command was for: never send it elsewhere silently. */
     data class WrongTv(val connectedTvId: String) : Reconciliation
@@ -82,6 +87,17 @@ object CommandReconciler {
      */
     fun onAnswer(cmd: OutgoingCommand, result: CommandResult): OutgoingCommand = adopt(cmd, result, inOrder = false)
 
+    /**
+     * The TV refused the command with [code]. Sent again, `conflict` means the id was used already and `expired`
+     * that the TV no longer has the preview: neither says that it did not open the first time, so it is in doubt
+     * and not offered again.
+     */
+    fun onRefusal(cmd: OutgoingCommand, code: String, message: String): OutgoingCommand = when {
+        cmd.resent && cmd.phase == OutgoingCommand.Phase.CONFIRMED -> cmd
+        cmd.resent && code in setOf("conflict", "expired") -> cmd.copy(phase = OutgoingCommand.Phase.CONFIRMED, unconfirmed = true)
+        else -> cmd.copy(phase = OutgoingCommand.Phase.REJECTED, result = CommandResult(cmd.commandId, Status.FAILED, detail = Detail(code, message)))
+    }
+
     /** Takes [result] unless an event from a later revision already said more ([inOrder]: it is known to be newer). */
     private fun adopt(cmd: OutgoingCommand, result: CommandResult, inOrder: Boolean): OutgoingCommand {
         val known = cmd.result?.takeIf { cmd.phase == OutgoingCommand.Phase.CONFIRMED && it.revision != null }
@@ -95,7 +111,7 @@ object CommandReconciler {
     /** Revisions count within one connection; after a reconnect whatever the TV says next is newer. */
     fun newConnection(cmd: OutgoingCommand): OutgoingCommand = cmd.copy(result = cmd.result?.copy(revision = null))
 
-    /** Only a command that is known not to have arrived may be sent again, and only by the person, to the same TV. */
+    /** Only a command the TV says it doesn't know may be sent again, under its id, and only by the person, to the same TV. */
     fun mayResend(cmd: OutgoingCommand, connectedTvId: String?): Boolean =
         cmd.phase == OutgoingCommand.Phase.NOT_RECEIVED && connectedTvId == cmd.body.tvId
 

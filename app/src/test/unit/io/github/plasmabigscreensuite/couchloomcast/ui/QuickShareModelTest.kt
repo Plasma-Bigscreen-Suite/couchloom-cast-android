@@ -57,7 +57,7 @@ class QuickShareModelTest {
         check(State.FAILED, "Nobody answered on Living Room TV in time.", null, sent, cmd(Status.EXPIRED))
         check(State.UNDONE, "Canceled on Living Room TV.", null, sent, cmd(Status.CANCELED))
         check(State.UNDONE, "Finished on Living Room TV.", null, sent, cmd(Status.ENDED))
-        check(State.RETRY, "Didn’t reach Living Room TV", "The connection dropped before the TV got it. Nothing was opened.", sent,
+        check(State.RETRY, "Living Room TV doesn’t have this cast", "It probably never arrived. You can send it again: the TV won’t open it twice.", sent,
             cmd(Status.OPENING).copy(phase = OutgoingCommand.Phase.NOT_RECEIVED))
         check(State.UNCONFIRMED, "Living Room TV hasn’t confirmed this", "Look at the TV before you send it again: it may have opened.", sent,
             cmd(Status.OPENING).copy(unconfirmed = true))

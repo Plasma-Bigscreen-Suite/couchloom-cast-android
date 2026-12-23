@@ -327,6 +327,22 @@ class AppNavCastTest {
         rule.onNodeWithText("Ask on TV").assertIsEnabled()
     }
 
+    @Test fun aSecondTryTheTvRefusesByItsIdIsShownAsUnconfirmed() {
+        h.launch(host)
+        preview()
+        h.api.fail["command"] = { IOException("reset") }
+        rule.onNodeWithText("Ask on TV").performClick()
+        h.api.fail["commandStatus"] = { apiError("not_found", 404) }
+        h.api.drop(); rule.waitForIdle()
+        h.advance(1_001)
+        assertEquals(Routes.PREVIEW, h.route)
+        h.api.fail["command"] = { apiError("expired", 410) }
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals(Routes.STATUS, h.route)
+        rule.onNodeWithText("Living Room TV hasn’t confirmed this").assertIsDisplayed()
+        assertEquals("one id", 1, h.api.calls.filter { it.startsWith("command ") }.toSet().size)
+    }
+
     @Test fun offlineReviewOfThePreviewWithoutASend() {
         h.launch(host)
         preview()

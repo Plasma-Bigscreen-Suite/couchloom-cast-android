@@ -408,7 +408,8 @@ class AppController(
             player = p.player, startTime = if (p.startTimeOn) c.startTime else null,
             rememberPlayer = p.rememberPlayer, private = u.settings.privateSession,
         )
-        val cmd = OutgoingCommand(body, p.tvName, c.media.label, c.media.artwork, players = c.players.associate { it.id to it.name })
+        val cmd = OutgoingCommand(body, p.tvName, c.media.label, c.media.artwork, players = c.players.associate { it.id to it.name },
+            resent = u.command(p.commandId)?.let { it.resent || it.phase == OutgoingCommand.Phase.UNCERTAIN || it.phase == OutgoingCommand.Phase.NOT_RECEIVED } == true)
         _ui.update { it.copy(commands = it.commands.filter { x -> x.commandId != cmd.commandId } + cmd, preview = p.copy(sending = true)) }
         return cmd to a
     }
@@ -419,13 +420,14 @@ class AppController(
             val res = a.command(cmd.body)
             ({ CommandReconciler.onAnswer(it, res) })
         } catch (e: ApiException) {
-            ({ it.copy(phase = OutgoingCommand.Phase.REJECTED, result = io.github.plasmabigscreensuite.couchloomcast.core.CommandResult(
-                cmd.commandId, Status.FAILED, detail = io.github.plasmabigscreensuite.couchloomcast.core.Detail(e.code, e.message))) })
+            ({ CommandReconciler.onRefusal(it, e.code, e.message) })
         } catch (e: IOException) {
             // An event about it may have come before the connection broke: then the TV has it.
             ({ if (it.phase == OutgoingCommand.Phase.CONFIRMED) it else it.copy(phase = OutgoingCommand.Phase.UNCERTAIN) })
         }
         commands { if (it.commandId == cmd.commandId) step(it) else it }
+        // Sent again and refused for its id or its preview: the TV may still say what became of it.
+        _ui.value.command(cmd.commandId)?.takeIf { it.unconfirmed }?.let { lookUp(it, _ui.value.activeTvId, a) }
         val out = _ui.value.command(cmd.commandId)!!
         val taken = out.phase == OutgoingCommand.Phase.CONFIRMED
         _ui.update { s -> s.copy(preview = if (taken) null else s.preview?.copy(sending = false), pendingShare = if (taken) null else s.pendingShare) }
@@ -433,7 +435,7 @@ class AppController(
         return out
     }
 
-    /** P22 → the person pressed Play again after reconcile said the TV never got it. Same id, same TV. */
+    /** P22 → the person pressed Play again after reconcile said the TV doesn't know it. Same id, same TV. */
     fun resendAfterReview(commandId: String) {
         val cmd = _ui.value.commands.firstOrNull { it.commandId == commandId } ?: return
         if (!CommandReconciler.mayResend(cmd, _ui.value.activeTvId)) return
@@ -557,15 +559,15 @@ class AppController(
     }
 
     /**
-     * Try again: the whole share when nothing was sent, or the same command (same id) when the TV is known
-     * never to have got it. A cast that may have reached the TV is never sent again.
+     * Try again: the whole share when nothing was sent, or the same command (same id) when the TV
+     * doesn't know it, which it can't open twice. A cast that may have reached the TV is never sent again.
      */
     fun quickRetry() {
         val q = _ui.value.quick ?: return
         val cmd = _ui.value.command(q.commandId) ?: return quickOpenLink()
         val a = api
         if (a == null || !CommandReconciler.mayResend(cmd, _ui.value.activeTvId)) return
-        val again = cmd.copy(phase = OutgoingCommand.Phase.SENDING)
+        val again = cmd.copy(phase = OutgoingCommand.Phase.SENDING, resent = true)
         commands { if (it.commandId == cmd.commandId) again else it }
         deliverQuick(again, a)
     }

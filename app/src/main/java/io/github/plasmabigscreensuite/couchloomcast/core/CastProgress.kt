@@ -23,7 +23,7 @@ enum class CastStage(
     /** It plays, but its app could not be shown. */
     PARTIAL,
     ENDED, DECLINED, EXPIRED, CANCELED, FAILED,
-    /** The TV never got it; it may be sent again. */
+    /** The TV doesn't know it: most likely it never arrived. It may be sent again under its id. */
     NOT_RECEIVED,
     /** The TV never said how it ended. It may have worked, so it is not sent again. */
     UNCONFIRMED,
@@ -85,7 +85,7 @@ object CastProgress {
             CastStage.EXPIRED -> "Nobody answered on $tv in time."
             CastStage.CANCELED -> "Canceled on $tv."
             CastStage.FAILED -> "Couldn’t open on $tv"
-            CastStage.NOT_RECEIVED -> "Didn’t reach $tv"
+            CastStage.NOT_RECEIVED -> "$tv doesn’t have this cast"
             CastStage.UNCONFIRMED -> "$tv hasn’t confirmed this"
         }
     }
@@ -100,7 +100,7 @@ object CastProgress {
             CastStage.READY -> "Pick the right result on the TV.".takeIf { detail?.shown == "search" }
             CastStage.PARTIAL -> detail!!.partial!!.message.ifBlank { "It is playing, but ${cmd.playerName} could not open." }
             CastStage.FAILED -> detail?.message?.ifBlank { null } ?: "${cmd.playerName.replaceFirstChar(Char::uppercase)} couldn’t open this."
-            CastStage.NOT_RECEIVED -> "The connection dropped before the TV got it. Nothing was opened."
+            CastStage.NOT_RECEIVED -> "It probably never arrived. You can send it again: the TV won’t open it twice."
             CastStage.UNCONFIRMED -> "Look at the TV before you send it again: it may have opened."
             else -> null
         }

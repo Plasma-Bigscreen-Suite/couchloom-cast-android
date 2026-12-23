@@ -84,6 +84,24 @@ class CommandReconcilerTest {
         assertFalse(CommandReconciler.mayResend(was, tv))
     }
 
+    @Test fun aRefusalOfASecondTryIsNoFailure() {
+        val first = cmd.copy(phase = OutgoingCommand.Phase.SENDING)
+        val again = first.copy(resent = true)
+        for (code in listOf("conflict", "expired")) {
+            val refused = CommandReconciler.onRefusal(first, code, "why")
+            assertEquals(code, OutgoingCommand.Phase.REJECTED, refused.phase)
+            assertEquals(Detail(code, "why"), refused.result!!.detail)
+            val doubt = CommandReconciler.onRefusal(again, code, "why")
+            assertEquals(code, CastStage.UNCONFIRMED, CastProgress.stage(doubt))
+            assertFalse("not offered again", CommandReconciler.mayResend(doubt, tv))
+        }
+        // Any other refusal is one: the TV looks the id up before anything else.
+        assertEquals(OutgoingCommand.Phase.REJECTED, CommandReconciler.onRefusal(again, "unavailable", "gone").phase)
+        // An event about it overtook the refusal.
+        val playing = CommandReconciler.onEvent(again, "c-1", Status.PLAYING, null)
+        assertEquals(playing, CommandReconciler.onRefusal(playing, "conflict", "why"))
+    }
+
     @Test fun onlyNewsEndsTheDoubt() {
         val was = confirmed.copy(result = CommandResult("c-1", Status.OPENING), unconfirmed = true)
         assertTrue(CommandReconciler.apply(was, Reconciliation.Known(CommandResult("c-1", Status.OPENING))).unconfirmed)

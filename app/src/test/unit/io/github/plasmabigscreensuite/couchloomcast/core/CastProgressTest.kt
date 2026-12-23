@@ -21,8 +21,8 @@ class CastProgressTest {
     @Test fun beforeTheTvsWord() {
         check(cmd, CastStage.SENDING, "Sending to Living Room TV…")
         check(cmd.copy(phase = OutgoingCommand.Phase.UNCERTAIN), CastStage.CHECKING, "Checking with Living Room TV…", "It may already be there, so it isn’t sent again.")
-        check(cmd.copy(phase = OutgoingCommand.Phase.NOT_RECEIVED), CastStage.NOT_RECEIVED, "Didn’t reach Living Room TV",
-            "The connection dropped before the TV got it. Nothing was opened.")
+        check(cmd.copy(phase = OutgoingCommand.Phase.NOT_RECEIVED), CastStage.NOT_RECEIVED, "Living Room TV doesn’t have this cast",
+            "It probably never arrived. You can send it again: the TV won’t open it twice.")
         check(cmd.copy(phase = OutgoingCommand.Phase.REJECTED, result = CommandResult("c-1", "failed", detail = Detail("forbidden", "You may not cast"))),
             CastStage.FAILED, "Couldn’t open on Living Room TV", "You may not cast")
     }

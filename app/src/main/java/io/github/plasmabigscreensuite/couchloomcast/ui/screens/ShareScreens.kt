@@ -94,7 +94,7 @@ data class QuickShareModel(
         SENT,
         /** It plays, but its app isn't on the screen. */
         PARTIAL,
-        /** Nothing was sent, or it is known not to have arrived: Try again. */
+        /** Nothing was sent, or the TV does not know it: Try again. */
         RETRY,
         /** Nobody knows: the remote, no other try. */
         UNCONFIRMED,

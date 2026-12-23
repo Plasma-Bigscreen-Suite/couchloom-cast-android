@@ -402,7 +402,7 @@ fun CouchloomNav(
                 val title = c?.title ?: p?.resolve?.candidates?.getOrNull(p.candidate)?.media?.title
                 val st = c?.body?.startTime ?: p?.resolve?.candidates?.getOrNull(p.candidate)?.startTime
                 OfflineScreen(c?.tvName ?: tvName,
-                    title?.let { PendingCastLine(it, c?.artwork, (if (c?.phase == OutgoingCommand.Phase.UNCERTAIN) "Not confirmed" else "Not sent") +
+                    title?.let { PendingCastLine(it, c?.artwork, (if (c?.phase == OutgoingCommand.Phase.UNCERTAIN || c?.phase == OutgoingCommand.Phase.NOT_RECEIVED) "Not confirmed" else "Not sent") +
                         (st?.let { s -> "  ·  Start at ${StartTime.format(s)}" } ?: "")) },
                     checking = ui.connection == Connection.Connecting,
                     onRetry = controller::retryConnection, onChooseTv = { go(Routes.CHOOSE_TV) }, onClose = { nav.popBackStack() })

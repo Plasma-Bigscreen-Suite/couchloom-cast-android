@@ -100,7 +100,7 @@ With **Quick share** on (*More → Sharing*, on by default), a link that needs n
 - **Undo**: cancels the request if the TV hasn't opened it yet, or stops it on the TV if it is playing and the player can stop. If it is already open and can't be stopped, the sheet says so and offers the remote.
 - **Change**: cancels a request the TV is still holding and opens the full preview, where you can pick another player or action, or one of the matches the TV offers next to a search.
 
-If music plays but its app could not open, the sheet says so, and **Try opening it again** opens the app without playing anything twice. If the answer from the TV gets lost, the phone asks the TV what became of the cast; it never sends one again that may have arrived.
+If music plays but its app could not open, the sheet says so, and **Try opening it again** opens the app without playing anything twice. If the answer from the TV gets lost, the phone asks the TV what became of the cast; it never sends one again by itself. If the TV doesn’t know the cast you can try again; the retry has the same id, so the TV can’t open it twice, and if the TV then can’t confirm it the sheet says so instead of offering another try.
 
 A link goes straight to the TV only when all of these are true. Otherwise nothing is sent, and Couchloom Cast opens its preview or the sheet gives the reason:
 
