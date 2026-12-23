@@ -1,13 +1,20 @@
 package io.github.plasmabigscreensuite.couchloomcast.app
 
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
+import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
+import io.github.plasmabigscreensuite.couchloomcast.core.Detail
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.LinkValidator
+import io.github.plasmabigscreensuite.couchloomcast.core.MediaApp
 import io.github.plasmabigscreensuite.couchloomcast.core.NowPlaying
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.Partial
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.Permissions
 import io.github.plasmabigscreensuite.couchloomcast.core.QuickShare.Reason
 import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.core.You
@@ -76,9 +83,9 @@ class QuickShareControllerTest {
         assertEquals(Connection.Online, h.ui.connection)
         assertEquals(1, h.commands.size)
         assertTrue(h.commands.single().endsWith(" play_now"))
-        assertEquals("Stremio TV", h.q.playerName)
+        assertEquals("Stremio TV", h.ui.commands.single().playerName)
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
         assertEquals("Alpine Light", h.q.media!!.title)
-        assertEquals("play_now", h.q.action)
         assertEquals("Living Room TV", h.q.tvName)
         assertEquals(h.ui.commands.single().commandId, h.q.commandId)
         assertEquals("stremio", h.ui.commands.single().body.player)
@@ -86,6 +93,26 @@ class QuickShareControllerTest {
         assertNull(h.ui.preview)
         assertNull(h.ui.pendingShare)
         assertTrue(h.api.calls.any { it.startsWith("resolve ") && netflix in it })
+    }
+
+    @Test fun aSearchIsSentAtOnceAndTheOtherMatchesWaitBehindChange() = runTest {
+        val h = h()
+        h.api.onResolve = { WireJson.decodeFromJsonElement(Fixtures.response("resolve-music-search.json")) }
+        h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
+        h.share("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8")
+        assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
+        val cmd = h.ui.commands.single()
+        assertEquals(0, cmd.body.candidate)
+        assertEquals("couchside", cmd.body.player)
+        assertEquals("June Vale Violet Hour", cmd.title)
+        assertTrue(h.q.media!!.isSearch)
+        h.c.quickChange(); runCurrent()
+        assertTrue(h.q.opensPreview)
+        assertEquals(2, h.ui.preview!!.resolve!!.candidates.size)
+        h.c.chooseCandidate(1); h.c.send("play_now"); runCurrent()
+        assertEquals("Violet Hour", h.ui.commands.last().title)
+        assertEquals(1, h.ui.commands.last().body.candidate)
+        assertNotEquals("another intent", cmd.commandId, h.ui.commands.last().commandId)
     }
 
     @Test fun anAlreadyOpenConnectionIsReused() = runTest {
@@ -101,7 +128,7 @@ class QuickShareControllerTest {
         h.api.onCommand = { CommandResult(it.commandId, Status.AWAITING, requestId = "r-1") }
         h.share(youtube)
         assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
-        assertEquals("ask", h.q.action)
+        assertEquals(CastStage.AWAITING, h.ui.quickStage)
         assertTrue(h.commands.single().endsWith(" ask"))
         assertEquals(734.0, h.ui.commands.single().body.startTime!!, 0.0)
         h.c.quickUndo(); runCurrent()
@@ -179,46 +206,390 @@ class QuickShareControllerTest {
         h.reviewed(Reason.NO_PERMISSION, opensPreview = true)
     }
 
-    @Test fun resolveErrorsOpenThePreview() = runTest {
-        h().run { api.fail["resolve"] = { apiError("invalid_request") }; share(netflix); reviewed(Reason.PROBLEM, opensPreview = true)
-            assertEquals("error invalid_request", ui.preview!!.error) }
-        h().run { api.fail["resolve"] = { IOException("gone") }; share(netflix); reviewed(Reason.OFFLINE, opensPreview = true) }
+    @Test fun aProblemIsSaidOnTheSheet() = runTest {
+        h().run { api.fail["resolve"] = { apiError("invalid_request") }; share(netflix); blocked("error invalid_request") }
+        h().run { api.onResolve = { resolved("resolve-matched.json").copy(candidates = emptyList()) }; share(netflix); blocked("This TV can’t open that link.") }
     }
 
-    @Test fun aSilentTvIsHandedOverAfterAWhile() = runTest {
+    private fun H.blocked(why: String) {
+        assertEquals(QuickShareUi.Phase.BLOCKED, q.phase)
+        assertEquals(why, q.message)
+        assertTrue("nothing was sent", commands.isEmpty())
+    }
+
+    private fun H.offline() {
+        assertEquals(QuickShareUi.Phase.OFFLINE, q.phase)
+        assertTrue("nothing was sent", commands.isEmpty())
+    }
+
+    @Test fun aTvThatStopsAnsweringCanBeTriedAgain() = runTest {
+        val h = h()
+        h.api.fail["resolve"] = { IOException("gone") }
+        h.share(netflix)
+        h.offline()
+        h.api.fail.clear()
+        h.c.quickRetry(); runCurrent()
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
+        assertEquals(1, h.commands.size)
+    }
+
+    @Test fun aSilentTvIsReportedAfterAWhile() = runTest {
         val api = FakeReceiverApi(allowedToPlay()).apply { onEvents = { flow { awaitCancellation() } } }
         val h = h(api)
         h.share(netflix)
         assertEquals(QuickShareUi.Phase.CONNECTING, h.q.phase)
         advanceTimeBy(AppController.QUICK_CONNECT_MS + 1); runCurrent()
-        h.reviewed(Reason.OFFLINE, opensPreview = true)
-        assertEquals("offline", h.ui.preview!!.error)
+        h.offline()
         assertFalse(api.called("resolve"))
     }
 
-    @Test fun aTvThatRefusesTheConnectionIsHandedOverAtOnce() = runTest {
-        val api = FakeReceiverApi(allowedToPlay()).apply { onEvents = { emptyFlow() } }
+    @Test fun aTvThatRefusesTheConnectionIsReportedAtOnce() = runTest {
+        val api = FakeReceiverApi(allowedToPlay())
+        val works = api.onEvents
+        api.onEvents = { emptyFlow() }
         val h = h(api)
         h.share(netflix)
-        h.reviewed(Reason.OFFLINE, opensPreview = true)
+        h.offline()
+        // The TV is back: trying again connects now, not when the next automatic try is due.
+        api.onEvents = works
+        h.c.quickRetry(); runCurrent()
+        assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
     }
 
-    // ---- failures after sending ----------------------------------------------------------------------
+    @Test fun aTvThatRemovedThisPhoneNeedsTheApp() = runTest {
+        val api = FakeReceiverApi(allowedToPlay()).apply { onEvents = { kotlinx.coroutines.flow.flowOf(StreamMessage.Closed(401, "revoked", null)) } }
+        h(api).run { share(netflix); reviewed(Reason.TV_UNUSABLE, opensPreview = true) }
+    }
+
+    @Test fun anUnavailableDefaultTvIsNeverReplaced() = runTest {
+        // Two TVs, the default doesn't answer: no cast, and the other one isn't even contacted.
+        val api = FakeReceiverApi(allowedToPlay()).apply { onEvents = { emptyFlow() } }
+        val h = h(api, others = listOf("tv-bedroom"))
+        h.c.setShareTv(h.tvId)
+        h.share(netflix)
+        h.offline()
+        assertEquals(h.tvId, h.ui.activeTvId)
+        // The default is no longer paired: the person chooses.
+        h.c.forget(h.tvId); runCurrent()
+        h.c.setShareTv(h.tvId)
+        h.share(netflix)
+        h.reviewed(Reason.CHOOSE_TV)
+    }
+
+    @Test fun aSharingTargetForAnUnusableTvStartsTheAppThere() = runTest {
+        val h = h(others = listOf("tv-bedroom"))
+        h.store.markRevoked(h.tvId); runCurrent()
+        h.share(netflix, shortcut = h.tvId)
+        h.reviewed(Reason.TV_UNUSABLE)
+        assertEquals(h.tvId, h.ui.activeTvId)
+    }
+
+    // ---- the same share twice --------------------------------------------------------------------------
+
+    @Test fun theSameShareOnItsWayIsNotSentTwice() = runTest {
+        val h = h()
+        h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
+        repeat(2) { h.c.quickShare(PendingShare.Links(listOf(LinkValidator.validate(netflix)!!)), null) }
+        runCurrent()
+        h.share(netflix)
+        assertEquals(1, h.commands.size)
+        // Once the TV has it, sharing it again is a wish of its own.
+        h.api.emit(h.event(Status.READY)); runCurrent()
+        h.share(netflix)
+        assertEquals(2, h.commands.size)
+        assertEquals("each with its own id", 2, h.commands.toSet().size)
+    }
+
+    // ---- the TV's word, after the answer -----------------------------------------------------------------
+
+    private var revision = 0L
+    private fun H.event(status: String, detail: Detail? = null, id: String = q.commandId!!): StreamMessage {
+        revision = maxOf(revision, ui.snapshot!!.revision) + 1
+        return StreamMessage.Event(io.github.plasmabigscreensuite.couchloomcast.core.EventEnvelope("event", revision, "command", kotlinx.serialization.json.buildJsonObject {
+            put("command_id", kotlinx.serialization.json.JsonPrimitive(id)); put("status", kotlinx.serialization.json.JsonPrimitive(status))
+            detail?.let { put("detail", WireJson.encodeToJsonElement(Detail.serializer(), it)) }
+        }))
+    }
+
+    private fun TestScope.opening(): H = h().also { h ->
+        h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
+        h.api.onCommandStatus = { CommandResult(it, Status.OPENING) }
+        h.share(netflix)
+        assertEquals(CastStage.OPENING, h.ui.quickStage)
+    }
+
+    @Test fun acceptedThenFailed() = runTest {
+        val h = opening()
+        h.api.emit(h.event(Status.FAILED, Detail("player_missing", "Stremio TV is not installed"))); runCurrent()
+        assertEquals(CastStage.FAILED, h.ui.quickStage)
+        assertEquals("Stremio TV is not installed", h.ui.commands.single().result!!.detail!!.message)
+        assertEquals(1, h.commands.size)
+    }
+
+    @Test fun everyStepIsFollowed() = runTest {
+        val h = opening()
+        for ((status, detail, stage) in listOf(
+            Triple(Status.AWAITING, null, CastStage.AWAITING),
+            Triple(Status.OPENING, Detail(phase = "resolving"), CastStage.RESOLVING),
+            Triple(Status.OPENING, Detail(phase = "opening_app"), CastStage.OPENING),
+            Triple(Status.OPENING, Detail(phase = "searching"), CastStage.SEARCHING),
+            Triple(Status.READY, Detail(shown = "item"), CastStage.READY),
+            Triple(Status.PLAYING, null, CastStage.PLAYING),
+        )) {
+            h.api.emit(h.event(status, detail)); runCurrent()
+            assertEquals(stage, h.ui.quickStage)
+        }
+    }
+
+    @Test fun anEventThatOvertakesTheAnswerCounts() = runTest {
+        val h = h()
+        h.api.onCommand = { b ->
+            h.api.emit(h.event(Status.FAILED, Detail("x", "Not installed"), b.commandId)); runCurrent()
+            CommandResult(b.commandId, Status.OPENING, revision = revision - 1)
+        }
+        h.share(netflix)
+        assertEquals(CastStage.FAILED, h.ui.quickStage)
+    }
+
+    @Test fun aMissedEventIsAskedFor() = runTest {
+        val h = opening()
+        h.api.onCommandStatus = { CommandResult(it, Status.READY) }
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals(CastStage.READY, h.ui.quickStage)
+        assertEquals(1, h.commands.size)
+        // Nothing more is asked once it is settled.
+        val asked = h.api.calls.count { it.startsWith("commandStatus") }
+        advanceTimeBy(AppController.CONFIRM_LIMIT_MS); runCurrent()
+        assertEquals(asked, h.api.calls.count { it.startsWith("commandStatus") })
+    }
+
+    @Test fun withoutAnyNewsItIsUnconfirmedNotFailedAndNotResent() = runTest {
+        val h = opening()
+        advanceTimeBy(AppController.CONFIRM_LIMIT_MS + 1); runCurrent()
+        assertEquals(CastStage.UNCONFIRMED, h.ui.quickStage)
+        h.c.quickRetry(); runCurrent()
+        assertEquals("never sent again", 1, h.commands.size)
+        // Late news still counts.
+        h.api.emit(h.event(Status.PLAYING)); runCurrent()
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
+    }
+
+    @Test fun theTvsOwnDoubtIsShownAndSettledLater() = runTest {
+        val h = opening()
+        h.api.emit(h.event(Status.OPENING, Detail("uncertain", "Stremio TV accepted this but has not confirmed that it plays"))); runCurrent()
+        assertEquals(CastStage.UNCONFIRMED, h.ui.quickStage)
+        h.c.quickRetry(); runCurrent()
+        assertEquals("never sent again", 1, h.commands.size)
+        // It is asked about again after a reconnect.
+        h.api.onCommandStatus = { CommandResult(it, Status.READY) }
+        h.api.drop(); runCurrent()
+        h.c.retryConnection(); runCurrent()
+        assertEquals(CastStage.READY, h.ui.quickStage)
+    }
+
+    @Test fun approvalMayTakeLonger() = runTest {
+        val h = h()
+        h.api.onCommand = { CommandResult(it.commandId, Status.AWAITING) }
+        h.api.onCommandStatus = { CommandResult(it, Status.AWAITING) }
+        h.share(netflix)
+        advanceTimeBy(2 * AppController.CONFIRM_LIMIT_MS); runCurrent()
+        assertEquals(CastStage.AWAITING, h.ui.quickStage)
+        advanceTimeBy(AppController.APPROVAL_LIMIT_MS); runCurrent()
+        assertEquals(CastStage.UNCONFIRMED, h.ui.quickStage)
+    }
+
+    @Test fun whatHappenedDuringADropIsAskedAfterReconnecting() = runTest {
+        val h = opening()
+        h.api.onCommandStatus = { CommandResult(it, Status.PLAYING, revision = 1) }
+        h.api.drop(); runCurrent()
+        h.c.retryConnection(); runCurrent()
+        assertEquals("the TV counts anew after a restart", CastStage.PLAYING, h.ui.quickStage)
+        assertEquals(1, h.commands.size)
+    }
+
+    // ---- failures while sending ----------------------------------------------------------------------
 
     @Test fun aRefusedCastSaysWhy() = runTest {
         val h = h()
         h.api.fail["command"] = { apiError("forbidden") }
         h.share(netflix)
-        assertEquals(QuickShareUi.Phase.FAILED, h.q.phase)
-        assertEquals("error forbidden", h.q.message)
+        assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
+        assertEquals(CastStage.FAILED, h.ui.quickStage)
+        assertEquals("error forbidden", h.ui.commands.single().result!!.detail!!.message)
     }
 
-    @Test fun aLostAnswerIsNotGuessed() = runTest {
+    @Test fun aTvWithoutAUsableAppIsNotAskedInVainAndChangeStillQueues() = runTest {
+        val h = h()
+        val away: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.response("resolve-uncontrollable.json"))
+        h.api.onResolve = { away }
+        h.share(netflix)
+        assertEquals(QuickShareUi.Phase.BLOCKED, h.q.phase)
+        assertEquals("Stremio TV is installed but cannot be controlled; its control hook is missing", h.q.message)
+        assertEquals(0, h.commands.size)
+        h.api.onResolve = { away.copy(candidates = away.candidates.map { c -> c.copy(players = c.players.map { it.copy(availability = "unreachable") }) }) }
+        h.api.onCommand = { CommandResult(it.commandId, Status.QUEUED) }
+        h.c.quickChange(); runCurrent()
+        h.c.chooseCandidate(0); h.c.send("queue"); runCurrent()
+        assertNull("the TV picks the app that is away", h.ui.commands.single().body.player)
+        assertEquals(CastStage.QUEUED, CastProgress.stage(h.ui.commands.single()))
+    }
+
+    @Test fun aLostAnswerIsLookedUpNotSentAgain() = runTest {
+        val h = h()
+        h.api.fail["command"] = { IOException("timeout") }
+        h.share(netflix)
+        assertEquals(CastStage.CHECKING, h.ui.quickStage)
+        h.c.quickRetry(); runCurrent()
+        assertEquals("unknown: no second try", 1, h.commands.size)
+        h.api.onCommandStatus = { CommandResult(it, Status.READY) }
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals(CastStage.READY, h.ui.quickStage)
+        assertEquals(1, h.commands.size)
+        assertNull("the sheet says it itself", h.ui.notice)
+    }
+
+    @Test fun anEventBeforeTheLossSettlesIt() = runTest {
+        val h = h()
+        h.api.fail["command"] = {
+            h.api.emit(h.event(Status.PLAYING, id = h.q.commandId!!)); runCurrent()
+            IOException("reset")
+        }
+        h.share(netflix)
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
+    }
+
+    @Test fun aCastTheTvNeverGotIsSentAgainWithTheSameId() = runTest {
         val h = h()
         h.api.fail["command"] = { IOException("reset") }
+        h.api.fail["commandStatus"] = { apiError("not_found", 404) }
         h.share(netflix)
-        assertEquals(QuickShareUi.Phase.FAILED, h.q.phase)
-        assertTrue(h.q.message!!.startsWith("Living Room TV stopped answering"))
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals(CastStage.NOT_RECEIVED, h.ui.quickStage)
+        h.api.fail.clear()
+        h.c.quickRetry(); runCurrent()
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
+        assertEquals(2, h.commands.size)
+        assertEquals("one id, so the TV can't open it twice", 1, h.commands.toSet().size)
+        assertEquals(1, h.ui.commands.size)
+    }
+
+    /** A lost cast the TV says it doesn't know, sent again and refused with [code]. */
+    private fun TestScope.refusedAgain(code: String): H = h().also { h ->
+        h.api.fail["command"] = { IOException("reset") }
+        h.api.fail["commandStatus"] = { apiError("not_found", 404) }
+        h.share(netflix)
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals(CastStage.NOT_RECEIVED, h.ui.quickStage)
+        h.api.fail["command"] = { apiError(code, 409) }
+    }
+
+    @Test fun aSecondTryTheTvAlreadyHasIsNotAFailure() = runTest {
+        val h = refusedAgain("conflict")
+        h.api.fail.remove("commandStatus")
+        h.api.onCommandStatus = { CommandResult(it, Status.OPENING) }
+        h.c.quickRetry(); runCurrent()
+        assertEquals("the TV says how far it is", CastStage.OPENING, h.ui.quickStage)
+        h.api.onCommandStatus = { CommandResult(it, Status.PLAYING) }
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        assertEquals("and is followed", CastStage.PLAYING, h.ui.quickStage)
+        assertEquals(2, h.commands.size)
+    }
+
+    private fun TestScope.staysInDoubt(code: String) {
+        val h = refusedAgain(code)
+        h.c.quickRetry(); runCurrent()
+        assertEquals(CastStage.UNCONFIRMED, h.ui.quickStage)
+        h.c.quickRetry(); advanceTimeBy(AppController.CONFIRM_LIMIT_MS); runCurrent()
+        assertEquals("no third try", 2, h.commands.size)
+        // Late news still counts.
+        h.api.emit(h.event(Status.READY)); runCurrent()
+        assertEquals(CastStage.READY, h.ui.quickStage)
+    }
+
+    @Test fun anIdTheTvUsedButWontDescribeStaysInDoubt() = runTest { staysInDoubt("conflict") }
+
+    @Test fun aSecondTryWithAnExpiredPreviewStaysInDoubt() = runTest { staysInDoubt("expired") }
+
+    @Test fun retryNeedsAShareAndAConnection() = runTest {
+        val h = h()
+        h.c.quickRetry(); h.c.quickOpenLink()
+        assertNull(h.ui.quick)
+        h.api.fail["command"] = { IOException("reset") }
+        h.api.fail["commandStatus"] = { apiError("not_found", 404) }
+        h.share(netflix)
+        advanceTimeBy(AppController.CONFIRM_POLL_MS + 1); runCurrent()
+        h.c.forget(h.tvId); runCurrent()
+        h.c.quickRetry(); runCurrent()
+        assertEquals(1, h.commands.size)
+    }
+
+    // ---- half a success ------------------------------------------------------------------------------
+
+    private val partial = Detail(player = "couchside", partial = Partial("ui_not_opened", "Music is playing, but Couchside could not open.", "show"))
+
+    private fun TestScope.halfway(): H = opening().also { it.api.emit(it.event(Status.PLAYING, partial)); runCurrent(); assertEquals(CastStage.PARTIAL, it.ui.quickStage) }
+
+    @Test fun showOpensTheScreenWithoutPlayingAgain() = runTest {
+        val h = halfway()
+        h.api.onCommandShow = { CommandResult(it, Status.PLAYING, detail = Detail(player = "couchside", shown = "now_playing"), revision = 9_000) }
+        h.c.showOnTv(h.q.commandId!!)
+        assertEquals("Asking Living Room TV again…", h.q.message)
+        runCurrent()
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
+        assertNull(h.q.message)
+        assertEquals(1, h.commands.size)
+        assertEquals(1, h.api.calls.count { it == "commandShow ${h.q.commandId}" })
+        // There is nothing left to show.
+        h.c.showOnTv(h.q.commandId!!); runCurrent()
+        assertEquals(1, h.api.calls.count { it.startsWith("commandShow") })
+    }
+
+    @Test fun showThatFailsSaysSo() = runTest {
+        val h = halfway()
+        fun show(): String? { h.c.showOnTv(h.q.commandId!!); runCurrent(); return h.q.message }
+        h.api.onCommandShow = { CommandResult(it, Status.PLAYING, detail = partial, revision = 9_000) }
+        assertEquals("the TV app still could not open. What plays goes on.", show())
+        h.api.fail["commandShow"] = { IOException("gone") }
+        assertEquals("Couldn’t reach Living Room TV.", show())
+        h.api.fail["commandShow"] = { apiError("conflict", 409) }
+        assertEquals("error conflict", show())
+        // Without the sheet the app says it.
+        val id = h.q.commandId!!
+        h.c.clearQuickShare()
+        h.c.showOnTv(id); runCurrent()
+        assertEquals("error conflict", h.ui.notice)
+        h.c.forget(h.tvId); runCurrent()
+        h.c.showOnTv(id); runCurrent()
+        assertEquals("Couldn’t reach Living Room TV.", h.ui.notice)
+    }
+
+    // ---- the link or the files -------------------------------------------------------------------------
+
+    private val photo = PendingShare.Files(listOf(SharedItem("content://media/1", "image/jpeg", "a.jpg", 1)))
+
+    @Test fun theChoiceSendsNothingByItself() = runTest {
+        val h = h(others = listOf("tv-bedroom"))
+        h.c.quickShareChoice(PendingShare.Links(listOf(LinkValidator.validate(netflix)!!)), photo, h.tvId); runCurrent()
+        assertEquals(QuickShareUi.Phase.CHOOSE, h.q.phase)
+        assertTrue(h.commands.isEmpty())
+        h.c.quickOpenLink(); runCurrent()
+        assertEquals(CastStage.PLAYING, h.ui.quickStage)
+        assertEquals("to the TV of the sharing target", h.tvId, h.q.tvId)
+    }
+
+    @Test fun filesGoToTheAppsOwnFlow() = runTest {
+        val h = h(others = listOf("tv-bedroom"))
+        h.c.quickSharePicture(MediaApp.IMDB, photo, h.tvId)
+        assertEquals(QuickShareUi.Phase.PICTURE_ONLY, h.q.phase)
+        h.c.quickOpenLink(); h.c.quickRetry()
+        assertEquals("there is no link to open", QuickShareUi.Phase.PICTURE_ONLY, h.q.phase)
+        h.c.shareFiles(photo, h.tvId); runCurrent()
+        assertNull(h.ui.quick)
+        assertEquals(photo, h.ui.pendingShare)
+        assertEquals(h.tvId, h.ui.activeTvId)
+        h.c.shareFiles(photo, "tv-gone"); h.c.shareFiles(photo, null)
+        assertEquals(h.tvId, h.ui.activeTvId)
+        assertTrue(h.commands.isEmpty())
     }
 
     // ---- undo ------------------------------------------------------------------------------------------

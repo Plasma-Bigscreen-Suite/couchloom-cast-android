@@ -109,6 +109,38 @@ class ContractAdditionsTest {
         assertTrue(i.shortcutUrl!!.startsWith("https://www.icloud.com/shortcuts/"))
     }
 
+    @Test fun infoNamesWhatTheTvCanDo() {
+        fun mirror(info: JsonElement) = WireJson.decodeFromJsonElement(InfoResponse.serializer(), info).capabilities.mirror
+        assertEquals(MirrorCapabilities(audio = true, videoCodecs = listOf("VP8", "H264"), stats = true), mirror(value("info.json")))
+        assertNull("receivers up to 0.7 name none", mirror(Fixtures.olderInfo()))
+    }
+
+    @Test fun aClosedAppThatCanBeStartedIsNoProblem() {
+        val r = WireJson.decodeFromJsonElement(ResolveResponse.serializer(), value("resolve-matched.json"))
+        val player = r.candidates.first().players.single()
+        assertEquals("launchable", player.availability)
+        assertNull(player.problem)
+    }
+
+    @Test fun mirrorSessionDecodes() {
+        assertEquals("playing", Fixtures.snapshot("mirror.json").mirror!!.audio)
+        assertEquals(MirrorCreated("m-alex", audio = true), WireJson.decodeFromJsonElement(MirrorCreated.serializer(), value("mirror-started.json")))
+        val s = WireJson.decodeFromJsonElement(MirrorTvStats.serializer(), value("mirror-stats.json"))
+        assertEquals(MirrorTvVideo("H264", "software", 1920, 1080, 29.8, 29.8, 29.5, 5_840_000.0, 3, 0.0041, 2, 0, 0.112, MirrorTvRenderer(false, 0)), s.video)
+        assertEquals(MirrorTvAudio("playing", "OPUS", 0.021), s.audio)
+        // Before the phone's offer: what is not measured yet is null, not an error.
+        val early = WireJson.decodeFromJsonElement(MirrorTvStats.serializer(), value("mirror-stats-connecting.json"))
+        assertEquals("new", early.connection)
+        assertNull(early.video!!.width)
+        assertEquals(MirrorTvAudio("off", null, null), early.audio)
+    }
+
+    @Test fun anEventThisAppDoesNotKnowAsksForTheWholeState() {
+        val ev = WireJson.decodeFromJsonElement(EventEnvelope.serializer(), value("event-browser.json"))
+        val s = WireJson.decodeFromJsonElement(Snapshot.serializer(), value("snapshot-device.json")).copy(revision = ev.revision!! - 1)
+        assertEquals(Folded.NeedSnapshot, SnapshotReducer.fold(s, ev))
+    }
+
     @Test fun staleRevisionDecodes() {
         val s = WireJson.decodeFromJsonElement(StaleRevision.serializer(), value("stale-revision.json"))
         assertEquals("stale_revision", s.error.code)
@@ -146,8 +178,8 @@ class ContractAdditionsTest {
         assertEquals(MirrorSignals.Incoming.EndOfCandidates, MirrorSignals.parse(MirrorSignals.endOfCandidates()))
         val c = MirrorSignals.parse(MirrorSignals.candidate("candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host", "0", 0))
         assertEquals("0", (c as MirrorSignals.Incoming.Candidate).sdpMid)
-        assertTrue(MirrorSignals.isHost("candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"))
-        assertFalse(MirrorSignals.isHost("candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 0.0.0.0 rport 0"))
+        assertTrue(MirrorSignals.isLocalHost("candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"))
+        assertFalse(MirrorSignals.isLocalHost("candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 0.0.0.0 rport 0"))
         // The phone never accepts an offer from the TV.
         assertNull(MirrorSignals.parse(JsonObject(mapOf("sdp" to offer["sdp"]!!))))
         // Why the TV ended a mirror that never showed a picture.

@@ -2,18 +2,35 @@ package io.github.plasmabigscreensuite.couchloomcast.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.plasmabigscreensuite.couchloomcast.core.Status
+import io.github.plasmabigscreensuite.couchloomcast.core.MediaApp
+import io.github.plasmabigscreensuite.couchloomcast.core.Partial
+import io.github.plasmabigscreensuite.couchloomcast.core.Detail
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.core.LinkValidator
+import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
+import io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi
 import io.github.plasmabigscreensuite.couchloomcast.core.Candidate
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichSelection
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.PlayerOption
 import io.github.plasmabigscreensuite.couchloomcast.core.Positions
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
@@ -23,6 +40,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalImmediate
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateUi
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -165,6 +183,14 @@ class ScreenshotTest {
 
     @Test fun p19Mirror() = shot("P19-screen-mirroring") { MirrorScreen("Living Room TV", "idle", null) }
 
+    @Test fun p19MirrorAudioOn() = shot("P19-screen-mirroring-audio-on") {
+        MirrorScreen("Living Room TV", "idle", null, audio = MirrorAudio.switch(34, wanted = true, tvPlays = true))
+    }
+
+    @Test fun p19MirrorAudioUnavailable() = shot("P19-screen-mirroring-audio-unavailable") {
+        MirrorScreen("Living Room TV", "live", null, quality = "Automatic: up to 720p, 30 frames a second", audio = MirrorAudio.switch(34, wanted = true, tvPlays = true, included = false, note = MirrorAudio.NOT_ALLOWED))
+    }
+
     @Test fun p21Preferences() = shot("P21-preferences") {
         MoreScreen("Living Room TV and 2 more", privateSession = false, mediaControls = true, nearbyDiscovery = true,
             updateSummary = "Version 0.1.1  ·  Checked today at 03:12")
@@ -217,18 +243,31 @@ class ScreenshotTest {
         io.github.plasmabigscreensuite.couchloomcast.core.WireJson.decodeFromJsonElement(
             io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse.serializer(), Fixtures.response(name))
 
-    @Test fun p25QuickShare() {
-        val c = resolved("resolve-matched.json").candidates.single()
-        val q = io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi(
-            io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi.Phase.SENT, "https://www.netflix.com/title/80000001", "tv-living", "Living Room TV",
-            commandId = "c-1", action = "play_now", media = c.media.copy(artwork = "fixture:alpine-light.jpg"), playerName = "Stremio TV")
-        shot("P25-quick-share") {
-            // Drawn over the app the link came from; here over the empty canvas.
-            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc.Canvas)) {
-                QuickShareSheet(quickShareModel(q, null))
-            }
+    private val quickMedia = resolved("resolve-matched.json").candidates.single().media.copy(artwork = "fixture:alpine-light.jpg")
+    private val quick = QuickShareUi(QuickShareUi.Phase.SENT, PendingShare.Links(listOf(LinkValidator.validate("https://www.netflix.com/title/80000001")!!)),
+        tvId = "tv-living", tvName = "Living Room TV", commandId = "c-1", media = quickMedia)
+    private val quickPicture = PendingShare.Files(listOf(SharedItem("content://com.imdb.mobile/a.png", "image/png", "a.png", 12_000)))
+
+    private fun quickCast(status: String, detail: Detail? = null) = OutgoingCommand(CommandBody("c-1", "tv-living", "pv", action = "play_now", player = "stremio"),
+        "Living Room TV", "Alpine Light", phase = OutgoingCommand.Phase.CONFIRMED, result = CommandResult("c-1", status, detail = detail), players = mapOf("stremio" to "Stremio TV"))
+
+    private fun sheet(name: String, q: QuickShareUi, cmd: OutgoingCommand? = null) = shot(name) {
+        // Drawn over the app the link came from; here over the empty canvas.
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc.Canvas)) {
+            QuickShareSheet(quickShareModel(q, cmd))
         }
     }
+
+    // The states with a spinner (connecting, opening …) have no image: its endless animation never lets the capture settle.
+    @Test fun p25QuickShare() = sheet("P25-quick-share", quick, quickCast(Status.READY))
+    @Test fun p25Failed() = sheet("P25-quick-share-failed", quick, quickCast(Status.FAILED, Detail("player_missing", "Stremio TV is not installed on this TV.")))
+    @Test fun p25Offline() = sheet("P25-quick-share-offline", quick.copy(phase = QuickShareUi.Phase.OFFLINE, commandId = null))
+    @Test fun p25Partial() = sheet("P25-quick-share-partial",
+        quick.copy(media = Media("track", title = "Violet Hour", subtitle = "June Vale", source = "Couchside · Spotify link", artwork = "fixture:violet-hour.jpg")),
+        quickCast(Status.PLAYING, Detail(player = "couchside", partial = Partial("ui_not_opened", "Music is playing, but Couchside could not open.", "show"))))
+    @Test fun p25Unconfirmed() = sheet("P25-quick-share-unconfirmed", quick, quickCast(Status.OPENING).copy(unconfirmed = true))
+    @Test fun p25Choice() = sheet("P25-quick-share-choice", quick.copy(phase = QuickShareUi.Phase.CHOOSE, tvName = null, media = null, commandId = null, files = quickPicture))
+    @Test fun p25PictureOnly() = sheet("P25-quick-share-picture-only", QuickShareUi(QuickShareUi.Phase.PICTURE_ONLY, files = quickPicture, app = MediaApp.IMDB))
 
     @Test fun p26PreviewChoices() {
         val r = resolved("resolve-choices.json")
@@ -236,6 +275,22 @@ class ScreenshotTest {
             PreviewScreen(PreviewModel("Living Room TV", r.candidates[0], "Stremio TV", startTimeOn = true, interrupt = "play_now",
                 loading = false, problem = r.problem!!.message, offline = false, sending = false, choices = r.candidates))
         }
+    }
+
+    @Test fun p08Search() {
+        val r = io.github.plasmabigscreensuite.couchloomcast.core.WireJson.decodeFromJsonElement(io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse.serializer(), Fixtures.response("resolve-music-search.json"))
+        shot("P08-media-preview-search") {
+            PreviewScreen(PreviewModel("Living Room TV", r.candidates[0], "Couchside", startTimeOn = true, interrupt = "play_now",
+                loading = false, problem = null, offline = false, sending = false, others = r.candidates.withIndex().drop(1)))
+        }
+    }
+
+    @Test fun p28MirrorQuality() = shot("P28-mirroring-quality") { MirrorQualityScreen(MirrorProfile.AUTO) }
+
+    @Test fun p29MirrorDetails() = shot("P29-mirroring-details") {
+        val phone = MirrorSample(10.0, "H264", "c2.exynos.h264.encoder", 576, 1280, 576, 1280, 300, 298, 2_500_000, 3, 0.0, 0.004, 0.012, 9, "none", target = 4_000_000.0, qpSum = 7450)
+        val now = phone.copy(at = 11.0, captured = 330, encoded = 328, bytes = 2_900_000, qpSum = 8200)
+        Column(Modifier.padding(20.dp)) { MirrorDetailsPanel(true, MirrorDetails.sections("CONNECTED", now, phone, null).take(1)) {} }
     }
 
     @Test fun p27ShareTv() = shot("P27-default-share-tv") {

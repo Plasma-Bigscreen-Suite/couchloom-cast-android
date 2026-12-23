@@ -36,12 +36,22 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P17 | Music controls | `MusicScreen` | `screens/ControlScreens.kt` | `music.json` | `p17Music` |
 | P18 | Ready in Stremio | `ReadyInAppScreen` | `screens/CastScreens.kt` | `match.json` | `p18ReadyInStremio` |
 | P19 | Screen mirroring | `MirrorScreen` | `screens/MoreScreens.kt` | none | `p19Mirror` |
+| P19 | Screen mirroring: phone audio on; not available in this session | `MirrorScreen` | `screens/MoreScreens.kt` | `MirrorAudio.switch` states | `p19MirrorAudioOn`, `p19MirrorAudioUnavailable` |
 | P21 | Preferences | `MoreScreen` | `screens/MoreScreens.kt` | none | `p21Preferences` |
 | P22 | Offline recovery | `OfflineScreen` | `screens/CastScreens.kt` | `design/Artwork/alpine-light.jpg` | `p22Offline` |
 | P23 | Player override | `PlayerOverrideScreen` | `screens/CastScreens.kt` | `household.json` (now playing) | `p23PlayerOverride` |
+| P08 | Media preview of a search, with the other matches | `PreviewScreen` (`ChoiceList`) | `screens/CastScreens.kt` | `responses/resolve-music-search.json` | `p08Search` |
 | P25 | Quick share sheet (over the app you shared from) | `QuickShareSheet` | `screens/ShareScreens.kt` | `share/payloads.json` (`netflix-title`), `resolve-matched.json` | `p25QuickShare` |
+| P25 | Quick share: it failed on the TV | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Failed` |
+| P25 | Quick share: the TV didn't answer | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Offline` |
+| P25 | Quick share: music plays, its app didn't open | `QuickShareSheet` | `screens/ShareScreens.kt` | built in the test | `p25Partial` |
+| P25 | Quick share: the TV hasn't confirmed | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Unconfirmed` |
+| P25 | Quick share: the link or the files | `QuickShareSheet` | `screens/ShareScreens.kt` | built in the test | `p25Choice` |
+| P25 | Quick share: only a picture was shared | `QuickShareSheet` | `screens/ShareScreens.kt` | built in the test | `p25PictureOnly` |
 | P26 | Media preview with choices | `PreviewScreen` (`PreviewChoices`) | `screens/CastScreens.kt` | `resolve-choices.json` | `p26PreviewChoices` |
 | P27 | Default TV for sharing | `ShareTvScreen` | `screens/ShareScreens.kt` | rows built in the test | `p27ShareTv` |
+| P28 | Mirroring quality | `MirrorQualityScreen` | `screens/MirrorScreens.kt` | none | `p28MirrorQuality` |
+| P29 | Connection details while mirroring (the panel on its own) | `MirrorDetailsPanel` | `screens/MirrorScreens.kt` | values built in the test | `p29MirrorDetails` |
 | U01 | App updates: up to date | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u01UpToDate` |
 | U02 | App updates: newer version found | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u02Available` |
 | U03 | App updates: downloading | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u03Downloading` |
@@ -50,7 +60,10 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | U06 | App updates: an update refused (other signing key) | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u06Refused` |
 | U07 | App updates: debug build | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u07DevelopmentBuild` |
 
-P25–P27 have no reference in `design/Phone/` yet, so `compare_screens.py` has nothing to put
+The P25 states with a spinner (connecting, opening, checking) have no image, because an endless
+animation never lets the capture settle; their texts and buttons are tested in `ShareScreensTest`.
+
+P25–P29 have no reference in `design/Phone/` yet, so `compare_screens.py` has nothing to put
 next to them. They reuse the shared pieces below and the P08 and P12 layouts.
 
 Shared pieces (header, title bar, room selector, panels, rows, buttons, slider, bottom bar) are in

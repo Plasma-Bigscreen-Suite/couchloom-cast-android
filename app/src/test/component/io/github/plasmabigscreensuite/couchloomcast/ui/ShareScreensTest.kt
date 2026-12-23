@@ -23,6 +23,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.MoreScreen
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.PreviewModel
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.PreviewScreen
+import io.github.plasmabigscreensuite.couchloomcast.ui.screens.QuickShareActions
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.QuickShareModel
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.QuickShareModel.State
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.QuickShareSheet
@@ -48,67 +49,76 @@ class ShareScreensTest {
         it.config.getOrNull(SemanticsActions.OnClick)?.label == "Close" && SemanticsProperties.ContentDescription !in it.config
     }
 
-    private fun sheet(state: State, line: String? = "Opening Alpine Light (2025) in Stremio TV") {
-        var m by mutableStateOf(QuickShareModel(state, "Living Room TV", "Sent to Living Room TV", line, "Stremio TV · matched from a Netflix link", "/art/a"))
-        rule.show {
-            QuickShareSheet(m, onUndo = { taps += "undo" }, onChange = { taps += "change" }, onRemote = { taps += "remote" },
-                onCancel = { taps += "cancel" }, onDone = { taps += "done" })
-        }
+    private val actions = QuickShareActions(onUndo = { taps += "undo" }, onChange = { taps += "change" }, onRemote = { taps += "remote" },
+        onRetry = { taps += "retry" }, onShow = { taps += "show" }, onLink = { taps += "link" }, onFiles = { taps += "files" }, onClose = { taps += "close" })
+
+    private fun sheet(state: State, line: String? = "Alpine Light (2025)", note: String? = "On Living Room TV") = rule.show {
+        QuickShareSheet(QuickShareModel(state, "Living Room TV", "Opened in Stremio TV.", note, line, "Stremio TV · matched from a Netflix link", "/art/a",
+            filesLabel = "Send the picture"), actions)
     }
+
+    private fun tap(vararg buttons: String) = buttons.forEach { rule.onNodeWithText(it).assert(hasRole(Role.Button)).performClick() }
 
     @Test fun sentOffersUndoAndChange() {
         sheet(State.SENT)
-        rule.onNode(hasText("Sent to Living Room TV") and isLivePolite()).assertExists()
-        rule.onNodeWithText("Opening Alpine Light (2025) in Stremio TV").assertExists()
+        rule.onNode(hasText("Opened in Stremio TV.") and isLivePolite()).assertExists()
+        rule.onNodeWithText("On Living Room TV").assertExists()
+        rule.onNodeWithText("Alpine Light (2025)").assertExists()
         rule.onNodeWithText("Stremio TV · matched from a Netflix link").assertExists()
-        rule.onNodeWithText("Undo").assert(hasRole(Role.Button)).performClick()
-        rule.onNodeWithText("Change").performClick()
+        tap("Undo", "Change")
         rule.onNodeWithContentDescription("Close").performClick()
-        assertEquals(listOf("undo", "change", "done"), taps)
+        assertEquals(listOf("undo", "change", "close"), taps)
         rule.onNodeWithText("Couchloom Cast").assertExists()
     }
 
     @Test fun tappingOutsideTheSheetClosesIt() {
         sheet(State.SENT)
         // The sheet itself swallows taps; the scrim above it closes.
-        rule.onNodeWithText("Opening Alpine Light (2025) in Stremio TV").performClick()
+        rule.onNodeWithText("Alpine Light (2025)").performClick()
         assertEquals(emptyList<String>(), taps)
         rule.onNode(scrim).performTouchInput { click(Offset(10f, 10f)) }
-        assertEquals(listOf("done"), taps)
+        assertEquals(listOf("close"), taps)
     }
 
-    @Test fun workingCanBeCanceled() {
-        sheet(State.WORKING)
-        rule.onNodeWithText("Undo").assertDoesNotExist()
-        rule.onNodeWithText("Cancel").performClick()
-        assertEquals(listOf("cancel"), taps)
+    /** The buttons of every state, in order, and what each does. */
+    private fun offers(state: State, vararg buttons: Pair<String, String>) {
+        sheet(state)
+        tap(*buttons.map { it.first }.toTypedArray())
+        assertEquals(buttons.map { it.second }, taps)
+        for (other in listOf("Undo", "Change", "Cancel", "Try again", "Try opening it again", "Open remote", "Open the link", "Send the picture", "Done") - buttons.map { it.first }.toSet())
+            rule.onNodeWithText(other).assertDoesNotExist()
     }
 
-    @Test fun aCastThatCantBeUndoneOffersTheRemote() {
-        sheet(State.CANT_UNDO)
-        rule.onNodeWithText("Open remote").performClick()
-        rule.onNodeWithText("Done").performClick()
-        assertEquals(listOf("remote", "done"), taps)
-    }
+    @Test fun workingCanBeCanceled() = offers(State.WORKING, "Cancel" to "close")
+    @Test fun pendingOffersUndoAndChange() = offers(State.PENDING, "Undo" to "undo", "Change" to "change")
+    @Test fun checkingOffersNoOtherTry() = offers(State.CHECKING)
+    @Test fun halfASuccessOffersToOpenTheScreenAgain() = offers(State.PARTIAL, "Try opening it again" to "show", "Done" to "close")
+    @Test fun whatNeverArrivedCanBeTriedAgain() = offers(State.RETRY, "Try again" to "retry", "Change" to "change")
+    @Test fun anUnknownOutcomeOffersTheRemoteOnly() = offers(State.UNCONFIRMED, "Open remote" to "remote", "Done" to "close")
+    @Test fun aCastThatCantBeUndoneOffersTheRemote() = offers(State.CANT_UNDO, "Open remote" to "remote", "Done" to "close")
+    @Test fun aFailureOffersChange() = offers(State.FAILED, "Change" to "change", "Done" to "close")
+    @Test fun finishedStatesOnlyClose() = offers(State.UNDONE, "Done" to "close")
+    @Test fun theChoiceIsBetweenLinkAndFiles() = offers(State.CHOOSE, "Open the link" to "link", "Send the picture" to "files")
+    @Test fun aLonePictureIsSentOnlyOnRequest() = offers(State.PICTURE_ONLY, "Done" to "close", "Send the picture" to "files")
 
-    @Test fun aFailureOffersChange() {
-        sheet(State.FAILED)
-        rule.onNodeWithText("Change").performClick()
-        rule.onNodeWithText("Done").performClick()
-        assertEquals(listOf("change", "done"), taps)
-    }
-
-    @Test fun finishedStatesOnlyClose() {
-        sheet(State.UNDONE)
-        rule.onNodeWithText("Undo").assertDoesNotExist()
-        rule.onNodeWithText("Done").performClick()
-        assertEquals(listOf("done"), taps)
+    @Test fun checkingCanBeClosed() {
+        sheet(State.CHECKING)
+        rule.onNodeWithText("Close").performClick()
+        assertEquals(listOf("close"), taps)
     }
 
     @Test fun aRefusalHasNoMediaRow() {
-        sheet(State.REFUSED, line = null)
+        sheet(State.REFUSED, line = null, note = null)
         rule.onNodeWithText("Stremio TV · matched from a Netflix link").assertDoesNotExist()
+        rule.onNodeWithText("On Living Room TV").assertDoesNotExist()
         rule.onNodeWithText("Done").assertExists()
+    }
+
+    /** Buttons still do nothing by themselves when a caller leaves them out. */
+    @Test fun aSheetWithoutActionsIsInert() {
+        rule.show { QuickShareSheet(QuickShareModel(State.SENT, "Living Room TV", "Opened in Stremio TV.")) }
+        tap("Undo", "Change")
+        assertEquals(emptyList<String>(), taps)
     }
 
     // ---- P26: the TV's problem with its choices ---------------------------------------------------------

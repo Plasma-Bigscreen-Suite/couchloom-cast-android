@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.integration
 
+import io.github.plasmabigscreensuite.couchloomcast.core.BoundCode
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import kotlinx.serialization.json.Json
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -83,6 +85,35 @@ class FakeReceiver : AutoCloseable {
     /** The status a started command (not queued, not asked) reports: `playing`, or `opening` while the player loads. */
     @Volatile var startStatus = "playing"
 
+    /**
+     * What `/api/v1/info` says about mirroring. Null is the released receiver (0.4.1): it says
+     * nothing, has no stats route and refuses a mirror request with keys it doesn't know.
+     */
+    @Volatile var mirrorCapabilities: JsonObject? = null
+
+    /** The bodies of the mirror requests, refused ones too. */
+    val mirrorRequests = CopyOnWriteArrayList<JsonObject>()
+
+    /** What `/api/v1/resolve` answers with instead of a fixture. */
+    @Volatile var resolveBody: JsonElement? = null
+
+    /** While set, the TV's changes to commands are kept but not announced: the phone has to ask. */
+    @Volatile var silent = false
+
+    /** While set, the link breaks before a command is taken: the TV never has it. */
+    @Volatile var dropCommands = false
+
+    /** What the TV answers to `…/show`: the status and detail afterwards. */
+    @Volatile var showAnswer: Pair<String, JsonObject?> = "playing" to null
+
+    /** The TV moves on with a command: the app opens, plays, fails … */
+    @Synchronized fun report(id: String, status: String, detail: JsonObject? = null) {
+        val d: JsonElement = detail ?: JsonNull
+        commands[id] = JsonObject(commands.getValue(id) + mapOf("status" to JsonPrimitive(status), "detail" to d))
+        if (!silent) emit("command", buildJsonObject { put("command_id", id); put("status", status); put("detail", d) })
+        commands[id] = JsonObject(commands.getValue(id) + ("revision" to JsonPrimitive(revision)))
+    }
+
     /** A phone paired earlier, with [token]. */
     @Synchronized fun trust(token: String) { tokens += token }
 
@@ -133,10 +164,14 @@ class FakeReceiver : AutoCloseable {
             ?.let { json.parseToJsonElement(it).jsonObject }
         // Signed-out routes.
         when {
-            path == "/api/v1/info" -> return ok(JsonObject(fixture("info.json").jsonObject + mapOf(
-                "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available"))))
+            path == "/api/v1/info" -> return ok(JsonObject(Fixtures.olderInfo() + mapOf(
+                "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available")) +
+                (mirrorCapabilities?.let { mapOf("capabilities" to buildJsonObject { put("mirror", it) }) } ?: emptyMap())))
             path == "/api/v1/pair/start" -> return ok(buildJsonObject {
-                put("pairing_id", "p-1"); put("confirm_code", "7KQ4-MXD2"); put("expires_at", "2099-01-01T00:00:00Z")
+                // A code typed on the phone is answered with the code both screens then show; an offer has a fixed one.
+                val typed = body?.get("code")?.let { it as? JsonPrimitive }?.contentOrNull
+                put("pairing_id", "p-1"); put("expires_at", "2099-01-01T00:00:00Z")
+                put("confirm_code", typed?.let { BoundCode.compute(it, pin, body["client_nonce"]!!.jsonPrimitive.content) } ?: "7KQ4-MXD2")
             })
             path == "/api/v1/pair/p-1" -> {
                 // Long poll: held until the owner answers or the wait ends.
@@ -169,8 +204,15 @@ class FakeReceiver : AutoCloseable {
         }).build()
         path == "/api/v1/state" -> ok(snapshot)
         path == "/api/v1/history" -> ok(fixture("history.json"))
-        path == "/api/v1/resolve" -> ok(fixture(resolveFixture))
+        path == "/api/v1/resolve" -> ok(resolveBody ?: fixture(resolveFixture))
         path.startsWith("/api/v1/commands/") && path.endsWith("/cancel") -> cancel(path.removeSuffix("/cancel").substringAfterLast('/'))
+        path.startsWith("/api/v1/commands/") && path.endsWith("/show") -> {
+            val id = path.removeSuffix("/show").substringAfterLast('/')
+            report(id, showAnswer.first, showAnswer.second)
+            ok(commands.getValue(id))
+        }
+        path == "/api/v1/commands" && r.method == "POST" && dropCommands -> MockResponse.Builder()
+            .onResponseStart(SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)).build()
         path == "/api/v1/commands" && r.method == "POST" -> command(body!!)
         path.startsWith("/api/v1/commands/") && r.method == "GET" ->
             commands[path.substringAfterLast('/')]?.let { ok(it) } ?: error(404, "not_found", "No such command.")
@@ -182,8 +224,22 @@ class FakeReceiver : AutoCloseable {
             ok(buildJsonObject { put("transfer_id", "t-1"); put("chunk", 65536) })
         }
         path == "/api/v1/transfers/t-1" && r.method == "PUT" -> put(r)
-        path == "/api/v1/mirror" -> ok(buildJsonObject { put("mirror_id", "m-1") })
+        path == "/api/v1/mirror" -> mirror(body!!)
+        path == "/api/v1/mirror/m-1/stats" && mirrorCapabilities != null -> ok(buildJsonObject {
+            put("connection", "connected"); put("since", 3.5)
+            put("video", buildJsonObject { put("codec", "H264"); put("presented_fps", 29.8); put("jitter", JsonNull) })
+        })
         else -> error(404, "not_found", "Unknown route.")
+    }
+
+    private fun mirror(b: JsonObject): MockResponse {
+        mirrorRequests += b
+        val known = if (mirrorCapabilities == null) setOf("command_id") else setOf("command_id", "profile", "audio")
+        val unknown = b.keys - known
+        if (unknown.isNotEmpty()) return error(400, "invalid_request", "unknown keys: ${unknown.joinToString()}")
+        // It plays the sound only when the phone asked for it and it can.
+        val audio = b["audio"]?.jsonPrimitive?.content == "true" && mirrorCapabilities?.get("audio")?.jsonPrimitive?.content == "true"
+        return ok(buildJsonObject { put("mirror_id", "m-1"); if (mirrorCapabilities != null) put("audio", audio) })
     }
 
     private fun command(b: JsonObject): MockResponse {

@@ -1,6 +1,7 @@
 package io.github.plasmabigscreensuite.couchloomcast.ui
 
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.app.TransferUi
@@ -27,7 +29,13 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PlayerOption
 import io.github.plasmabigscreensuite.couchloomcast.core.ProblemInfo
 import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.core.Detail
+import io.github.plasmabigscreensuite.couchloomcast.core.EventEnvelope
+import io.github.plasmabigscreensuite.couchloomcast.core.Partial
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
+import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
 import io.github.plasmabigscreensuite.couchloomcast.core.TransferState
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
@@ -35,6 +43,10 @@ import io.github.plasmabigscreensuite.couchloomcast.core.You
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
 import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Dest
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.TvCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import org.junit.After
@@ -164,13 +176,132 @@ class AppNavCastTest {
         rule.onNodeWithText("Ask on TV").performClick()
         assertEquals(Routes.STATUS, h.route)
         h.go(Routes.STATUS)
-        rule.onNodeWithText("Waiting for the TV").assertIsDisplayed()
+        rule.onNodeWithText("Waiting for approval on the TV.").assertIsDisplayed()
         rule.onNodeWithText("Add to queue instead").performClick()
         rule.onNodeWithText("Cancel request").performClick()
         assertTrue(h.api.calls.any { it.startsWith("commandToQueue") })
         assertTrue(h.api.calls.any { it.startsWith("commandCancel") })
         rule.onNodeWithContentDescription("Close").performClick()
         assertEquals(Dest.Home.route, h.route)
+    }
+
+    /** The TV's next word on the last cast. */
+    private fun tvSays(status: String, detail: Detail? = null) {
+        h.api.emit(StreamMessage.Event(EventEnvelope("event", h.ui.snapshot!!.revision + 1, "command", buildJsonObject {
+            put("command_id", h.ui.commands.last().commandId); put("status", status)
+            detail?.let { put("detail", WireJson.encodeToJsonElement(Detail.serializer(), it)) }
+        })))
+        rule.waitForIdle()
+    }
+
+    private fun sendAndOpen() {
+        h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals("accepted is not opened", Routes.STATUS, h.route)
+        rule.onNodeWithText("Opening in VacuumTube…").assertIsDisplayed()
+    }
+
+    @Test fun anAcceptedCastIsFollowedUntilItPlays() {
+        sendAndOpen()
+        tvSays(Status.OPENING, Detail(phase = "resolving"))
+        rule.onNodeWithText("Finding it on Living Room TV…").assertIsDisplayed()
+        tvSays(Status.PLAYING)
+        assertEquals(Dest.Home.route, h.route)
+    }
+
+    @Test fun anAcceptedCastIsFollowedUntilItIsReady() {
+        sendAndOpen()
+        tvSays(Status.READY)
+        assertEquals(Routes.READY, h.route)
+    }
+
+    @Test fun anAcceptedCastThatFailsSaysWhy() {
+        sendAndOpen()
+        tvSays(Status.FAILED, Detail("player_missing", "VacuumTube is not installed"))
+        assertEquals(Routes.STATUS, h.route)
+        rule.onNodeWithText("Couldn’t open on Living Room TV").assertIsDisplayed()
+        rule.onNodeWithText("VacuumTube is not installed").assertIsDisplayed()
+    }
+
+    @Test fun aSearchOnTheTvIsNotAReadyTitle() {
+        sendAndOpen()
+        tvSays(Status.READY, Detail(shown = "search"))
+        assertEquals(Routes.STATUS, h.route)
+        rule.onNodeWithText("Searching in VacuumTube.").assertIsDisplayed()
+    }
+
+    @Test fun aSearchAnsweredAtOnceStaysOnTheStatus() {
+        h.api.onCommand = { CommandResult(it.commandId, Status.READY, detail = Detail(shown = "search")) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals(Routes.STATUS, h.route)
+    }
+
+    @Test fun aHiddenAppCanBeOpenedAgain() {
+        sendAndOpen()
+        tvSays(Status.PLAYING, Detail(partial = Partial("ui_not_opened", "It is playing, but VacuumTube could not open.", "show")))
+        assertEquals(Routes.STATUS, h.route)
+        h.api.onCommandShow = { CommandResult(it, Status.PLAYING, revision = 9_000) }
+        rule.onNodeWithText("Try opening it again").performClick()
+        rule.waitForIdle()
+        assertTrue(h.api.calls.any { it.startsWith("commandShow") })
+        assertEquals("nothing is played twice", 1, h.api.calls.count { it.startsWith("command ") })
+        assertEquals(Dest.Home.route, h.route)
+    }
+
+    @Test fun aLostCastIsSettledWithoutAReconnect() {
+        h.launch(host)
+        preview()
+        h.api.fail["command"] = { IOException("timeout") }
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals(Routes.OFFLINE, h.route)
+        // The link itself holds: the TV is asked after a few seconds.
+        h.advance(io.github.plasmabigscreensuite.couchloomcast.app.AppController.CONFIRM_POLL_MS + 1)
+        assertEquals(Dest.Home.route, h.route)
+        assertEquals(1, h.api.calls.count { it.startsWith("command ") })
+    }
+
+    @Test fun aPlayerThatCantBeControlledSaysSo() {
+        val c = resolved.candidates.single()
+        h.api.onResolve = { resolved.copy(candidates = listOf(c.copy(players = c.players.map { it.copy(availability = "uncontrollable") }))) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("VacuumTube is installed but cannot be controlled.").assertExists()
+        h.go(Routes.OVERRIDE)
+        rule.onNodeWithText("VacuumTube is installed but cannot be controlled.").assertExists()
+    }
+
+    @Test fun theOtherMatchesOfASearchCanBeChosen() {
+        h.api.onResolve = { WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.response("resolve-music-search.json")) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("June Vale Violet Hour").assertExists()
+        rule.onNodeWithText("Search in Couchside  ·  Spotify").assertExists()
+        rule.onNodeWithText("OR CHOOSE ANOTHER").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("Choose Violet Hour").performScrollTo().performClick()
+        rule.onNodeWithText("Apple Music  ·  June Vale").assertExists()
+        // The search stays within reach.
+        rule.onNodeWithContentDescription("Choose June Vale Violet Hour").performScrollTo().performClick()
+        rule.onNodeWithText("Search in Couchside  ·  Spotify").assertExists()
+        rule.onNodeWithContentDescription("Choose Violet Hour").assertExists()
+    }
+
+    @Test fun theTvsReasonForHavingNoAppIsShown() {
+        val r = WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.response("resolve-uncontrollable.json"))
+        h.api.onResolve = { r.copy(candidates = r.candidates.map { it.copy(actions = listOf("ask", "queue")) }) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithContentDescription("Choose Alpine Light").performClick()
+        val why = "Stremio TV is installed but cannot be controlled."
+        rule.onNodeWithText(why).assertExists()
+        rule.onNodeWithText("Add to queue").assertIsEnabled()
+        h.api.fail["command"] = { io.github.plasmabigscreensuite.couchloomcast.net.ApiException("unavailable", "The TV says: no control hook", 409, null) }
+        rule.onNodeWithText("Ask on TV").performClick()
+        snack("The TV says: no control hook")
+        assertEquals(null, h.c.ui.value.commands.single().body.player)
     }
 
     @Test fun aRefusedCastSaysWhy() {
@@ -209,6 +340,22 @@ class AppNavCastTest {
         h.advance(1_001)
         assertEquals(Routes.PREVIEW, h.route)
         rule.onNodeWithText("Ask on TV").assertIsEnabled()
+    }
+
+    @Test fun aSecondTryTheTvRefusesByItsIdIsShownAsUnconfirmed() {
+        h.launch(host)
+        preview()
+        h.api.fail["command"] = { IOException("reset") }
+        rule.onNodeWithText("Ask on TV").performClick()
+        h.api.fail["commandStatus"] = { apiError("not_found", 404) }
+        h.api.drop(); rule.waitForIdle()
+        h.advance(1_001)
+        assertEquals(Routes.PREVIEW, h.route)
+        h.api.fail["command"] = { apiError("expired", 410) }
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals(Routes.STATUS, h.route)
+        rule.onNodeWithText("Living Room TV hasn’t confirmed this").assertIsDisplayed()
+        assertEquals("one id", 1, h.api.calls.filter { it.startsWith("command ") }.toSet().size)
     }
 
     @Test fun offlineReviewOfThePreviewWithoutASend() {
@@ -482,6 +629,50 @@ class AppNavCastTest {
 
     // ---- mirror, history, TVs, help ----------------------------------------------------------------------
 
+    @Test fun mirrorQualityIsChosenAndRemembered() {
+        h.launch(host)
+        h.go(Routes.MIRROR)
+        rule.onNodeWithText("Automatic").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals(Routes.MIRROR_QUALITY, h.route)
+        rule.onNodeWithText("Balanced").performClick(); rule.waitForIdle()
+        assertEquals("balanced", h.ui.settings.mirrorProfile)
+        assertEquals(Routes.MIRROR, h.route)
+        rule.onNodeWithText("Balanced").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithContentDescription("Back").performClick(); rule.waitForIdle()
+        assertEquals(Routes.MIRROR, h.route)
+    }
+
+    @Test fun mirrorOffersPhoneAudioWhenTheTvPlaysIt() {
+        h.api.onInfo = { InfoResponse(1, h.api.snapshot.tv.id, "Living Room TV", pin = PIN, capabilities = TvCapabilities(MirrorCapabilities(audio = true))) }
+        h.launch(host)
+        h.go(Routes.MIRROR)
+        rule.waitForIdle()
+        rule.onNodeWithText(MirrorAudio.PERMISSION).assertDoesNotExist()
+        rule.onNodeWithText("Share device audio").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertTrue(h.ui.settings.mirrorAudio)
+        rule.onNodeWithText(MirrorAudio.PERMISSION).performScrollTo().assertIsDisplayed()
+        // While mirroring the switch pauses and resumes the sound.
+        h.c.mirrorPhase(MirrorUi.Phase.LIVE); h.c.mirrorAudio(true); rule.waitForIdle()
+        rule.onNodeWithText("Share device audio").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertFalse(h.ui.settings.mirrorAudio)
+        rule.onNodeWithText(MirrorAudio.PAUSED).assertIsDisplayed()
+        // A session without audio says why.
+        h.c.mirrorAudio(false, MirrorAudio.NOT_ALLOWED); rule.waitForIdle()
+        rule.onNodeWithText(MirrorAudio.NOT_ALLOWED).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Share device audio").assertIsNotEnabled()
+    }
+
+    @Test fun mirrorSaysWhenTheTvCannotPlayPhoneAudio() {
+        h.launch(host)  // the fixture's info names no capabilities, as an older receiver
+        h.go(Routes.MIRROR)
+        rule.waitForIdle()
+        rule.onNodeWithText(MirrorAudio.TV_CANNOT).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Share device audio").assertIsNotEnabled()
+        assertEquals(false, h.ui.tvPlaysAudio)
+    }
+
     @Test fun mirrorAsksAndroidForConsentAndStops() {
         h.launch(host)
         h.go(Routes.MIRROR)
@@ -494,6 +685,11 @@ class AppNavCastTest {
         rule.onNodeWithText("Mirroring to Living Room TV").assertIsDisplayed()
         rule.onNodeWithText("Stop mirroring").performClick()
         assertTrue("stopMirror" in host.calls)
+        // The details are gathered while their panel is open and the screen is up.
+        rule.onNodeWithText("Connection details").performScrollTo().performClick(); rule.waitForIdle()
+        assertTrue(h.ui.mirror.detailsOpen)
+        rule.onNodeWithText("Connection details").performClick(); rule.waitForIdle()
+        assertFalse(h.ui.mirror.detailsOpen)
         h.c.mirrorPhase(MirrorUi.Phase.FAILED, "The TV ended mirroring."); rule.waitForIdle()
         rule.onNodeWithText("The TV ended mirroring.").assertIsDisplayed()
         rule.onNodeWithText("Try again").assertIsDisplayed()

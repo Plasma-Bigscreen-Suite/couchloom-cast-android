@@ -63,6 +63,17 @@ class CastApiTest {
     private fun response(name: String) = Fixtures.response(name).toString()
     private fun next() = requests.poll(5, TimeUnit.SECONDS)
 
+    /** The contract's two bodies, key for key: an older receiver refuses any key but the first. */
+    @Test fun aMirrorIsAskedForAsTheContractSays() = runBlocking {
+        answer = { ok(response("mirror-started.json")) }
+        fun documented(name: String) = WireJson.parseToJsonElement(Fixtures.text("requests/$name")).jsonObject["value"]!!
+        fun sent() = WireJson.parseToJsonElement(next()!!.removePrefix("POST /api/v1/mirror "))
+        api().mirrorStart("0123456789abcdef")
+        assertEquals(documented("mirror-start.json"), sent())
+        assertTrue(api().mirrorStart("0123456789abcdef", MirrorOptions("balanced", audio = true)).audio)
+        assertEquals(documented("mirror-start-sound.json"), sent())
+    }
+
     @Test fun everyCallUsesItsDocumentedRoute() = runBlocking {
         val a = api()
         answer = { r ->
@@ -77,6 +88,7 @@ class CastApiTest {
                 "/api/v1/pair/p%201" -> ok("""{"state":"approved","device_id":"d-1","token":"tok-1"}""")
                 "/api/v1/commands", "/api/v1/commands/c-1", "/api/v1/commands/c-1/queue" -> ok("""{"command_id":"c-1","status":"queued"}""")
                 "/api/v1/transfers" -> ok("""{"transfer_id":"t-1","chunk":65536}""")
+                "/api/v1/mirror/m-1/stats" -> ok("""{"connection":"connected","video":{"received_fps":30,"presented_fps":null}}""")
                 "/api/v1/mirror" -> ok("""{"mirror_id":"m-1"}""")
                 else -> ok("")
             }
@@ -115,6 +127,10 @@ class CastApiTest {
         a.transferPut("t-1", 65536, "abcdef".toByteArray(), 3); assertEquals("PUT /api/v1/transfers/t-1?offset=65536 abc", next())
         a.transferDelete("t-1"); assertEquals("DELETE /api/v1/transfers/t-1", next())
         assertEquals("m-1", a.mirrorStart("c-4").mirrorId); assertEquals("POST /api/v1/mirror {\"command_id\":\"c-4\"}", next())
+        a.mirrorStart("c-5", MirrorOptions("low_latency", audio = true))
+        assertEquals("POST /api/v1/mirror {\"command_id\":\"c-5\",\"profile\":\"low_latency\",\"audio\":true}", next())
+        a.mirrorStats("m-1").let { s -> assertEquals(30.0, s.video!!.receivedFps!!, 0.0); assertNull(s.video.presentedFps); assertNull(s.audio) }
+        assertEquals("GET /api/v1/mirror/m-1/stats", next())
         a.mirrorStop("m-1"); assertEquals("DELETE /api/v1/mirror/m-1", next())
         assertEquals("Alpine Light", a.history().items.single().title); assertEquals("GET /api/v1/history", next())
         a.historyDelete("h-1"); assertEquals("DELETE /api/v1/history/h-1", next())

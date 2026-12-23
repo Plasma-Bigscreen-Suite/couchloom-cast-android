@@ -6,6 +6,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Wire types for the Couchloom Cast contract version 1 (couchloom-cast protocol/CONTRACT.md). Seconds everywhere, 0..1 volume, UTC ISO 8601.
@@ -32,7 +34,12 @@ data class Media(
     val artwork: String? = null,
     val duration: Double? = null,
     val live: Boolean = false,
-)
+) {
+    /** A search the TV opens in an app: nothing plays until a person picks a result there. */
+    val isSearch: Boolean get() = type == "music_search"
+    /** The title, or the words a search looks for. */
+    val label: String get() = (ref["query"] as? JsonPrimitive)?.contentOrNull?.takeIf { isSearch && it.isNotBlank() } ?: title
+}
 
 @Serializable
 data class PlayerRef(val id: String, val name: String)
@@ -40,8 +47,26 @@ data class PlayerRef(val id: String, val name: String)
 @Serializable
 data class Sender(val id: String = "", val name: String = "", val device: String? = null, val role: String = "device")
 
+/**
+ * What a status has to add. [phase] (`resolving`, `opening_app`, `searching`, `shown`, `playing`), [shown]
+ * (`item`, `search`, `now_playing`, `app`) and [partial] come from receivers that report progress; an
+ * older one leaves them out, and values this app doesn't know are ignored.
+ */
 @Serializable
-data class Detail(val code: String = "", val message: String = "", val player: String? = null)
+data class Detail(
+    val code: String = "",
+    val message: String = "",
+    val player: String? = null,
+    /** The name of [player], for one that was not among the preview's; null from an older receiver. */
+    val playerName: String? = null,
+    val phase: String? = null,
+    val shown: String? = null,
+    val partial: Partial? = null,
+)
+
+/** Playback started but something else did not; `retry: "show"` means opening the app's screen can be tried again. */
+@Serializable
+data class Partial(val code: String = "", val message: String = "", val retry: String? = null)
 
 @Serializable
 data class Volume(
@@ -139,6 +164,8 @@ data class MirrorState(
     val state: String = "connecting",
     val width: Int? = null,
     val height: Int? = null,
+    /** `off`, `playing` or `unavailable`; absent on older receivers. */
+    val audio: String? = null,
 )
 
 @Serializable
@@ -231,7 +258,17 @@ data class PlayerOption(
     val verified: Boolean = false,
     val default: Boolean = false,
     val note: String? = null,
-)
+    /** `ready`, `launchable`, `unreachable`, `uncontrollable` or `missing`; null from an older receiver. */
+    val availability: String? = null,
+) {
+    /** Why this player can't open anything now, or null when it can as far as the TV says. */
+    val problem: String? get() = when (availability) {
+        "uncontrollable" -> "$name is installed but cannot be controlled."
+        "unreachable" -> "$name isn’t answering right now."
+        "missing" -> "$name isn’t installed on this TV."
+        else -> null
+    }
+}
 
 @Serializable
 data class Candidate(
@@ -289,7 +326,15 @@ data class InfoResponse(
     val artwork: String? = null,
     val androidApk: AndroidApk? = null,
     val airplay: AirPlayInfo? = null,
+    /** What this receiver can do beyond protocol 1's basics; `mirror` is null on older receivers. */
+    val capabilities: TvCapabilities = TvCapabilities(),
 )
+
+@Serializable
+data class TvCapabilities(val mirror: MirrorCapabilities? = null)
+
+@Serializable
+data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false)
 
 @Serializable
 data class AndroidApk(
@@ -330,7 +375,45 @@ data class ErrorEnvelope(val ok: Boolean = false, val error: ErrorBody)
 data class TransferCreated(val transferId: String, val chunk: Long)
 
 @Serializable
-data class MirrorCreated(val mirrorId: String, val ice: List<JsonElement> = emptyList())
+data class MirrorCreated(
+    val mirrorId: String,
+    val ice: List<JsonElement> = emptyList(),
+    /** The TV plays the phone's sound in this session. */
+    val audio: Boolean = false,
+)
+
+/** `GET /api/v1/mirror/{id}/stats`: seconds and bits per second; null is not measured. */
+@Serializable
+data class MirrorTvStats(
+    val connection: String? = null,
+    val since: Double? = null,
+    val video: MirrorTvVideo? = null,
+    val audio: MirrorTvAudio? = null,
+)
+
+@Serializable
+data class MirrorTvVideo(
+    val codec: String? = null,
+    val decoder: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val receivedFps: Double? = null,
+    val decodedFps: Double? = null,
+    val presentedFps: Double? = null,
+    val bitrate: Double? = null,
+    val packetsLost: Long? = null,
+    val jitter: Double? = null,
+    val dropped: Long? = null,
+    val pending: Long? = null,
+    val longestStall: Double? = null,
+    val renderer: MirrorTvRenderer? = null,
+)
+
+@Serializable
+data class MirrorTvRenderer(val backpressure: Boolean? = null, val restarts: Int? = null)
+
+@Serializable
+data class MirrorTvAudio(val state: String? = null, val codec: String? = null, val drift: Double? = null)
 
 @Serializable
 data class ImmichAlbumSummary(val id: String, val title: String, val count: Int = 0, val thumb: String? = null)

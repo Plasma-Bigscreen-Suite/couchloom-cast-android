@@ -6,13 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +84,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.plasmabigscreensuite.couchloomcast.core.ActionLabels
 import io.github.plasmabigscreensuite.couchloomcast.core.Candidate
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
+import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
+import io.github.plasmabigscreensuite.couchloomcast.core.QuickShareText
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
 import io.github.plasmabigscreensuite.couchloomcast.core.NowPlaying
@@ -231,6 +239,7 @@ private fun QuickTile(label: String, icon: ImageVector, onClick: () -> Unit, mod
 }
 
 /** Send a link from inside the app (the Dashboard's Link action). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LinkEntryScreen(
     room: RoomLine,
@@ -243,9 +252,11 @@ fun LinkEntryScreen(
 ) {
     var text by rememberSaveable { mutableStateOf(initial) }
     var pasteFailed by rememberSaveable { mutableStateOf(clipboardDenied) }
+    // On a phone on its side, two actions above the keyboard would leave no room for the field.
+    val cramped = WindowInsets.isImeVisible && LocalWindowInfo.current.containerDpSize.height < 480.dp
     ScreenScaffold(header = { TitleBar("Send a link", NavIcon.Back, onBack) }, footer = {
         PrimaryButton("Preview on phone", { onPreview(text) }, icon = Icons.AutoMirrored.Outlined.ArrowForward, enabled = text.isNotBlank())
-        TextAction("Paste from clipboard", { val p = onPaste(); if (p != null) { text = p; pasteFailed = false } else pasteFailed = true },
+        if (!cramped) TextAction("Paste from clipboard", { val p = onPaste(); if (p != null) { text = p; pasteFailed = false } else pasteFailed = true },
             icon = Icons.Outlined.ContentPaste)
     }) {
         Spacer(Modifier.height(10.dp))
@@ -297,6 +308,10 @@ data class PreviewModel(
     val ambiguous: Int = 0,
     /** The TV's choices that came with its [problem]: the person picks one (P26). */
     val choices: List<Candidate> = emptyList(),
+    /** Why the chosen player can't open it now, as the TV reports. */
+    val playerProblem: String? = null,
+    /** What the TV offers next to a search, by index: recordings on other services, and the search itself once one is chosen. */
+    val others: List<IndexedValue<Candidate>> = emptyList(),
 )
 
 /** P08 Media preview. Labels follow the sender's real permission. */
@@ -314,13 +329,14 @@ fun PreviewScreen(
     if (!m.loading && m.choices.isNotEmpty()) return PreviewChoices(m, onChoose, onClose)
     val c = m.candidate
     val primary = c?.let { ActionLabels.primary(it.actions, m.interrupt) }
+    val search = c?.media?.isSearch == true && primary?.action == "play_now"
     val canQueue = c != null && ActionLabels.canQueue(c.actions, m.interrupt)
     ScreenScaffold(header = { TitleBar("Preview", NavIcon.Close, onClose) }, footer = {
         when {
             m.offline -> PrimaryButton("Try again", onRetry, icon = Icons.Outlined.Refresh)
             c != null && m.problem == null -> {
-                if (primary != null) PrimaryButton(if (m.sending) "Sending…" else primary.label, { onAction(primary.action) },
-                    icon = Icons.Filled.PlayArrow, enabled = !m.sending)
+                if (primary != null) PrimaryButton(if (m.sending) "Sending…" else if (search) "Open search" else primary.label, { onAction(primary.action) },
+                    icon = if (search) Icons.Outlined.Search else Icons.Filled.PlayArrow, enabled = !m.sending)
                 if (canQueue) {
                     if (primary == null) PrimaryButton("Add to queue", { onAction("queue") }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd, enabled = !m.sending)
                     else SecondaryButton("Add to queue", { onAction("queue") }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd, enabled = !m.sending)
@@ -353,7 +369,8 @@ fun PreviewScreen(
             return@ScreenScaffold
         }
         val media = c.media
-        Box(Modifier.fillMaxWidth().aspectRatio(1.78f).clip(RoundedCornerShape(20.dp))) {
+        // A search rarely has a picture; without one its other matches fit on the screen.
+        if (!media.isSearch || media.artwork != null) Box(Modifier.fillMaxWidth().aspectRatio(1.78f).clip(RoundedCornerShape(20.dp))) {
             Artwork(media.artwork, Modifier.fillMaxSize())
             media.duration?.let {
                 Pill(StartTime.format(it), fg = Cc.Text, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp))
@@ -361,9 +378,9 @@ fun PreviewScreen(
             if (media.live) Pill("Live", fg = Cc.Warning, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp))
         }
         Spacer(Modifier.height(18.dp))
-        Text(media.title, style = MaterialTheme.typography.headlineMedium)
+        Text(media.label, style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
-        Text(listOfNotNull(media.source, media.subtitle?.substringBefore(" · ")).joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+        Text(listOfNotNull(QuickShareText.source(media, m.playerName), media.subtitle?.substringBefore(" · ")?.takeIf { !media.isSearch }).joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
         if (m.ambiguous > 1) {
             Spacer(Modifier.height(6.dp))
             Text("${m.ambiguous} possible matches; the TV will ask which one.", style = MaterialTheme.typography.bodyMedium, color = Cc.Warning)
@@ -392,7 +409,14 @@ fun PreviewScreen(
                 }
             }
         }
+        m.playerProblem?.let { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.WarningAmber, tint = Cc.Warning) }
         c.notes.forEach { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.Info) }
+        if (m.others.isNotEmpty()) {
+            Spacer(Modifier.height(28.dp))
+            SectionHeader("Or choose another")
+            Spacer(Modifier.height(10.dp))
+            ChoiceList(m.others, onChoose)
+        }
     }
 }
 
@@ -415,19 +439,23 @@ private fun PreviewChoices(m: PreviewModel, onChoose: (Int) -> Unit, onClose: ()
         Spacer(Modifier.height(28.dp))
         SectionHeader("Choose one")
         Spacer(Modifier.height(10.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            m.choices.forEachIndexed { i, c ->
-                val player = c.players.firstOrNull { it.default } ?: c.players.firstOrNull()
-                Panel {
-                    MediaRow(c.media.title, listOfNotNull(c.media.subtitle, c.media.source).joinToString("  ·  "), c.media.artwork,
-                        modifier = Modifier.padding(horizontal = 16.dp), onClick = { onChoose(i) },
-                        trailing = { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Choose ${c.media.title}", tint = Cc.Mint) })
-                    (c.notes.firstOrNull() ?: player?.let { "Opens in ${it.name}" })?.let {
-                        PanelDivider()
-                        InfoNote(it, if (player?.verified == false) Icons.Outlined.Language else Icons.Outlined.SmartDisplay,
-                            Modifier.padding(16.dp), tint = Cc.Secondary)
-                    }
-                }
+        ChoiceList(m.choices.withIndex().toList(), onChoose)
+    }
+}
+
+/** One panel per candidate: what it is and where it opens. */
+@Composable
+private fun ChoiceList(choices: List<IndexedValue<Candidate>>, onChoose: (Int) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    choices.forEach { (i, c) ->
+        val player = c.players.firstOrNull { it.default } ?: c.players.firstOrNull()
+        Panel {
+            MediaRow(c.media.label, listOfNotNull(c.media.subtitle?.takeIf { !c.media.isSearch }, QuickShareText.source(c.media, player?.name)).joinToString("  ·  "), c.media.artwork,
+                modifier = Modifier.padding(horizontal = 16.dp), onClick = { onChoose(i) },
+                trailing = { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Choose ${c.media.label}", tint = Cc.Mint) })
+            (c.notes.firstOrNull() ?: player?.let { "Opens in ${it.name}" })?.let {
+                PanelDivider()
+                InfoNote(it, if (player?.verified == false) Icons.Outlined.Language else Icons.Outlined.SmartDisplay,
+                    Modifier.padding(16.dp), tint = Cc.Secondary)
             }
         }
     }
@@ -485,7 +513,7 @@ fun PlayerOverrideScreen(
                 Panel(highlight = isSel) {
                     PanelRow(
                         p.name,
-                        p.note ?: when {
+                        p.note ?: p.problem ?: when {
                             p.default -> "Current default"
                             !p.verified -> "Opens the page; playback isn’t confirmed"
                             else -> "Plays on the TV"
@@ -594,30 +622,35 @@ fun ReadyInAppScreen(
     }
 }
 
-/** After sending: the real status from the TV, distinct per status. */
+/** After sending: how far the TV has got, from its own reports ([CastProgress]). */
 @Composable
-fun CommandStatusScreen(title: String, artwork: String?, tvName: String, status: String, detail: String?, onDone: () -> Unit, onQueueInstead: (() -> Unit)?, onCancel: (() -> Unit)?) {
-    ScreenScaffold(header = { TitleBar("Sent to $tvName", NavIcon.Close, onDone) }, footer = {
-        if (onQueueInstead != null) PrimaryButton("Add to queue instead", onQueueInstead, icon = Icons.AutoMirrored.Outlined.PlaylistAdd)
-        if (onCancel != null) SecondaryButton("Cancel request", onCancel)
-        if (onQueueInstead == null && onCancel == null) PrimaryButton("Done", onDone)
+fun CommandStatusScreen(cmd: OutgoingCommand, onDone: () -> Unit = {}, onQueueInstead: () -> Unit = {}, onCancel: () -> Unit = {}, onShow: () -> Unit = {}) {
+    val stage = CastProgress.stage(cmd)
+    ScreenScaffold(header = { TitleBar("Cast to ${cmd.tvName}", NavIcon.Close, onDone) }, footer = {
+        if (stage == CastStage.AWAITING) {
+            PrimaryButton("Add to queue instead", onQueueInstead, icon = Icons.AutoMirrored.Outlined.PlaylistAdd)
+            SecondaryButton("Cancel request", onCancel)
+        } else {
+            if (CastProgress.canShow(cmd)) SecondaryButton("Try opening it again", onShow, icon = Icons.Outlined.Refresh)
+            PrimaryButton("Done", onDone)
+        }
     }) {
         Spacer(Modifier.height(16.dp))
-        MediaRow(title, tvName, artwork)
+        MediaRow(cmd.title, cmd.tvName, cmd.artwork)
         Spacer(Modifier.height(16.dp))
         Panel {
             Column(Modifier.padding(18.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                Text(statusLabel(status), style = MaterialTheme.typography.titleMedium,
-                    color = if (status in Status.terminal && status != Status.ENDED) Cc.Warning else Cc.Mint)
-                Spacer(Modifier.height(6.dp))
-                Text(detail ?: when (status) {
-                    Status.AWAITING -> "Someone at the TV can play this now, queue it or decline."
-                    Status.QUEUED -> "It will play when its turn comes."
-                    Status.OPENING -> "The TV is opening it."
-                    else -> ""
-                }, style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+                Text(CastProgress.headline(cmd), style = MaterialTheme.typography.titleMedium, color = if (stage.pending || stage.success) Cc.Mint else Cc.Warning)
+                val note = CastProgress.note(cmd) ?: when (stage) {
+                    CastStage.AWAITING -> "Someone at the TV can play this now, queue it or decline."
+                    CastStage.QUEUED -> "It will play when its turn comes."
+                    else -> null
+                }
+                if (note != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(note, style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+                }
             }
         }
     }
 }
-

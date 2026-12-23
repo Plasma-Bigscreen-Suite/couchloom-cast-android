@@ -10,8 +10,13 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.plasmabigscreensuite.couchloomcast.app.AppController
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.PhoneEncoders
 import io.github.plasmabigscreensuite.couchloomcast.mirror.WebRtcMirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudioSender
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.PlaybackAudioSource
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.WebRtcAudioSender
 import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
@@ -77,7 +82,9 @@ open class CouchloomApplication : Application() {
     // local fake receiver there.
     protected open fun newSealer(): TokenSealer = KeystoreSealer()
     protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi = CastApi(endpoint, onPinSeen)
-    open fun newMirrorTransport(context: Context): MirrorTransport = WebRtcMirrorTransport(context)
+    open val encoders: EncoderAbility by lazy { PhoneEncoders() }
+    open fun newMirrorTransport(context: Context, audio: MirrorAudioSender): MirrorTransport = WebRtcMirrorTransport(context, audio)
+    open fun newMirrorAudio(context: Context, onFailed: () -> Unit): MirrorAudioSender = WebRtcAudioSender(context, PlaybackAudioSource(context), onFailed)
 
     fun deviceName(): String =
         AndroidSettings.Global.getString(contentResolver, AndroidSettings.Global.DEVICE_NAME)

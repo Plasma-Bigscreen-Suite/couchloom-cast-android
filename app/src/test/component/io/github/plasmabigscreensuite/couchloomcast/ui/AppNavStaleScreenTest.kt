@@ -84,7 +84,7 @@ class AppNavStaleScreenTest {
         rule.onNodeWithText("Ask on TV").performClick()
         settleTransitions()
         assertEquals(Routes.STATUS, h.route)
-        rule.onNodeWithText("Waiting for the TV").assertExists()
+        rule.onNodeWithText("Waiting for approval on the TV.").assertExists()
     }
 
     @Test fun closingAPreviewReturnsToTheLinkScreen() {

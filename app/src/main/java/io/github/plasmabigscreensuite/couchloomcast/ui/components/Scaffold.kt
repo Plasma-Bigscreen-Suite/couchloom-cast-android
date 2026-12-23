@@ -3,12 +3,15 @@ package io.github.plasmabigscreensuite.couchloomcast.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +25,10 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
 /**
  * One layout for every phone screen: header, scrolling body with 20-unit side margins, optional
  * pinned actions in thumb reach, and the four-destination bar (hidden for focused tasks).
+ *
+ * The window is edge to edge, so Android does not resize it for the on-screen keyboard: without the bar the
+ * body shrinks and the actions move up to stay above it. Screens with the bar have no text field, and must
+ * not move behind a dialog that has one.
  */
 @Composable
 fun ScreenScaffold(
@@ -39,7 +46,9 @@ fun ScreenScaffold(
     CcBackground(tint = tint, glow = glow) {
         Column(
             Modifier.fillMaxSize()
-                .padding(top = insets.calculateTopPadding(), start = insets.calculateStartPadding(dir), end = insets.calculateEndPadding(dir)),
+                .padding(top = insets.calculateTopPadding(), start = insets.calculateStartPadding(dir), end = insets.calculateEndPadding(dir))
+                // The bottom inset is laid out below the actions, so the keyboard adds only what is taller than it.
+                .then(if (bottomBar == null) Modifier.consumeWindowInsets(PaddingValues(bottom = insets.calculateBottomPadding())).imePadding() else Modifier),
         ) {
             header()
             Column(

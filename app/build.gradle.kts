@@ -1,3 +1,12 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -132,6 +141,45 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+/**
+ * Mirrored audio is what the phone plays, never the microphone, but libwebrtc's Java audio input
+ * (`WebRtcAudioRecord`, stream-webrtc-android) can only open a microphone record: it has no setting
+ * for another one. This points the two calls that would create it at `PlaybackAudioSource.open`,
+ * which has the same signature and returns the playback-capture record. The rest of the class (its
+ * thread, buffers and hand-over to the native side) stays as released. The build fails if a library
+ * update changes those calls, and `WebRtcAudioRecordTest` runs the rewritten class.
+ */
+abstract class PlaybackRecordTransform : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData) = classData.className == "org.webrtc.audio.WebRtcAudioRecord"
+
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+        object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+            private var replaced = 0
+
+            override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?): MethodVisitor =
+                object : MethodVisitor(Opcodes.ASM9, super.visitMethod(access, name, descriptor, signature, exceptions)) {
+                    override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+                        if (opcode == Opcodes.INVOKESTATIC && name.startsWith("createAudioRecordOn") && descriptor == "(IIIII)Landroid/media/AudioRecord;") {
+                            replaced++
+                            super.visitMethodInsn(opcode, "io/github/plasmabigscreensuite/couchloomcast/mirror/audio/PlaybackAudioSource", "open", descriptor, false)
+                        } else super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+                    }
+                }
+
+            override fun visitEnd() {
+                check(replaced == 2) { "WebRtcAudioRecord no longer creates its AudioRecord the way PlaybackRecordTransform expects ($replaced of 2 calls)" }
+                super.visitEnd()
+            }
+        }
+}
+
+androidComponents {
+    onVariants { variant ->
+        // The app and its unit tests, which run the same rewritten class.
+        variant.components.forEach { it.instrumentation.transformClassesWith(PlaybackRecordTransform::class.java, InstrumentationScope.ALL) {} }
+    }
 }
 
 dependencies {

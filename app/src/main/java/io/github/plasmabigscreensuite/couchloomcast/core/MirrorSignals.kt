@@ -24,8 +24,25 @@ object MirrorSignals {
 
     fun endOfCandidates(): JsonObject = buildJsonObject { put("candidate", JsonNull) }
 
-    /** Only LAN host candidates are offered: no server-reflexive or relay addresses. */
-    fun isHost(candidate: String): Boolean = Regex("""\btyp host\b""").containsMatchIn(candidate)
+    /**
+     * Only LAN host candidates are offered: no server-reflexive or relay ones, and no public
+     * address (a phone has a public IPv6 one on most Wi-Fi). The TV drops the same ones.
+     */
+    fun isLocalHost(candidate: String): Boolean {
+        val parts = candidate.split(' ')
+        val type = parts.indexOf("typ")
+        return parts.getOrNull(type + 1) == "host" && type > 4 && isLan(parts[4])
+    }
+
+    private fun isLan(address: String): Boolean {
+        val a = address.lowercase()
+        if (a.endsWith(".local")) return true
+        val v4 = a.split('.').map { it.toIntOrNull() ?: -1 }
+        if (v4.size == 4) return v4[0] == 10 || (v4[0] == 172 && v4[1] in 16..31) || (v4[0] == 192 && v4[1] == 168) || (v4[0] == 169 && v4[1] == 254)
+        // fc00::/7 (unique local) and fe80::/10 (link-local).
+        val first = a.substringBefore(':').toIntOrNull(16) ?: return false
+        return first and 0xfe00 == 0xfc00 || first and 0xffc0 == 0xfe80
+    }
 
     sealed interface Incoming {
         data class Answer(val sdp: String) : Incoming

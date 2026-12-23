@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
@@ -67,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
 import io.github.plasmabigscreensuite.couchloomcast.core.PhotoItem
 import io.github.plasmabigscreensuite.couchloomcast.core.StartTime
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Artwork
@@ -89,6 +92,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.components.SectionHeader
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.TextAction
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.TitleBar
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.ToggleRow
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
 
 /** P21 More / preferences. Only functions this platform supports. */
@@ -410,6 +414,15 @@ fun MirrorScreen(
     onContinue: () -> Unit = {},
     onStop: () -> Unit = {},
     onClose: () -> Unit = {},
+    profile: MirrorProfile = MirrorProfile.AUTO,
+    /** What the running session uses. */
+    quality: String? = null,
+    onQuality: () -> Unit = {},
+    detailsOpen: Boolean = false,
+    details: List<MirrorDetails.Section> = emptyList(),
+    onDetails: (Boolean) -> Unit = {},
+    audio: MirrorAudio.Switch = MirrorAudio.Switch(checked = false, enabled = true, text = MirrorAudio.OFFER),
+    onAudio: (Boolean) -> Unit = {},
 ) {
     ScreenScaffold(header = { TitleBar("Mirror screen", NavIcon.Close, onClose) }, footer = {
         when (phase) {
@@ -432,11 +445,25 @@ fun MirrorScreen(
         }
         Spacer(Modifier.height(26.dp))
         Panel {
+            MirrorQualityRow(profile, quality.takeIf { phase == "live" }, onQuality)
+            PanelDivider()
+            ToggleRow("Share device audio", audio.text, Icons.AutoMirrored.Outlined.VolumeUp, audio.checked, onAudio, enabled = audio.enabled)
+        }
+        if (audio.explainPermission) {
+            Spacer(Modifier.height(12.dp))
+            InfoNote(MirrorAudio.PERMISSION, Icons.Outlined.Info, Modifier.padding(horizontal = 16.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        Panel {
             PanelRow("Hide private notifications", "Turn on Do Not Disturb first.", Icons.Outlined.NotificationsOff, chevron = false, minHeight = 74.dp)
             PanelDivider()
             PanelRow("Choose what to share", "Android will ask for permission.", Icons.Outlined.Devices, chevron = false, minHeight = 74.dp)
             PanelDivider()
             PanelRow("Stop at any time", "Use the phone or TV controls.", Icons.Outlined.StopCircle, chevron = false, minHeight = 74.dp)
+        }
+        if (phase == "live") {
+            Spacer(Modifier.height(16.dp))
+            MirrorDetailsPanel(detailsOpen, details, onDetails)
         }
         Spacer(Modifier.height(30.dp))
         Text("Some apps block screen sharing or audio.", style = MaterialTheme.typography.bodyMedium, color = Cc.Secondary,

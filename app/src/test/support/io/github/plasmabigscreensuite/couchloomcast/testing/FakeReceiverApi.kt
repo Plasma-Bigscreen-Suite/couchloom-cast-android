@@ -8,6 +8,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumDetail
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
 import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCreated
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
 import io.github.plasmabigscreensuite.couchloomcast.core.PairPollResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartResponse
@@ -16,6 +17,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
 import io.github.plasmabigscreensuite.couchloomcast.core.TransferCreated
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
+import io.github.plasmabigscreensuite.couchloomcast.net.MirrorOptions
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
 import kotlinx.coroutines.channels.Channel
@@ -74,12 +76,14 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
         }
     }
 
-    var onInfo: () -> InfoResponse = { WireJson.decodeFromJsonElement(Fixtures.response("info.json")) }
+    /** An older receiver, unless a test names capabilities. */
+    var onInfo: () -> InfoResponse = { WireJson.decodeFromJsonElement(Fixtures.olderInfo()) }
     var onPairStart: (PairStartBody) -> PairStartResponse = { PairStartResponse("p-1", "7KQ4-MXD2", "2026-12-21T20:47:00Z") }
     var onPairPoll: (String) -> PairPollResponse = { PairPollResponse("approved", "d-1", "tok-1") }
     var onResolve: (JsonObject) -> ResolveResponse = { WireJson.decodeFromJsonElement(Fixtures.response("resolve.json")) }
     var onCommand: (CommandBody) -> CommandResult = { CommandResult(it.commandId, "playing", itemId = "i-1") }
     var onCommandStatus: (String) -> CommandResult = { CommandResult(it, "playing") }
+    var onCommandShow: (String) -> CommandResult = { CommandResult(it, "playing") }
     var onHistory: () -> HistoryResponse = { WireJson.decodeFromJsonElement(Fixtures.response("history.json")) }
     var onAlbums: () -> List<ImmichAlbumSummary> = {
         Fixtures.response("immich-albums.json").jsonObject["albums"]!!.let { WireJson.decodeFromJsonElement(it) }
@@ -87,6 +91,7 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     var onAlbum: (String) -> ImmichAlbumDetail = { WireJson.decodeFromJsonElement(Fixtures.response("immich-album.json")) }
     var onTransferCreate: () -> TransferCreated = { TransferCreated("t-1", 65536) }
     var onMirrorStart: () -> MirrorCreated = { MirrorCreated("m-1") }
+    var onMirrorStats: () -> MirrorTvStats = { throw apiError("not_found", 404) }
     var onQueueMove: () -> JsonElement = { JsonNull }
 
     private fun rec(name: String, vararg args: Any?) {
@@ -108,6 +113,7 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     override suspend fun commandStatus(id: String): CommandResult { rec("commandStatus", id); return onCommandStatus(id) }
     override suspend fun commandCancel(id: String) = rec("commandCancel", id)
     override suspend fun commandToQueue(id: String): CommandResult { rec("commandToQueue", id); return CommandResult(id, "queued") }
+    override suspend fun commandShow(id: String): CommandResult { rec("commandShow", id); return onCommandShow(id) }
     override suspend fun queueMove(itemId: String, before: String?, baseRevision: Long): JsonElement {
         rec("queueMove", itemId, before, baseRevision); return onQueueMove()
     }
@@ -125,7 +131,10 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     }
     override suspend fun transferPut(id: String, offset: Long, bytes: ByteArray, len: Int) = rec("transferPut", id, offset, len)
     override suspend fun transferDelete(id: String) = rec("transferDelete", id)
-    override suspend fun mirrorStart(commandId: String): MirrorCreated { rec("mirrorStart"); return onMirrorStart() }
+    override suspend fun mirrorStart(commandId: String, options: MirrorOptions?): MirrorCreated {
+        rec("mirrorStart", *listOfNotNull<Any>(options?.profile, options?.audio).toTypedArray()); return onMirrorStart()
+    }
+    override suspend fun mirrorStats(id: String): MirrorTvStats { rec("mirrorStats", id); return onMirrorStats() }
     override suspend fun mirrorStop(id: String) = rec("mirrorStop", id)
     override suspend fun history(): HistoryResponse { rec("history"); return onHistory() }
     override suspend fun historyDelete(id: String) = rec("historyDelete", id)

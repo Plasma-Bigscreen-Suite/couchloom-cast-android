@@ -24,15 +24,13 @@ import androidx.lifecycle.lifecycleScope
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.ShareIntake
-import io.github.plasmabigscreensuite.couchloomcast.core.ShareOutcome
-import io.github.plasmabigscreensuite.couchloomcast.core.message
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.media.RemoteSessionService
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorService
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
 import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveryStatus
-import io.github.plasmabigscreensuite.couchloomcast.platform.ShareIntents
 import io.github.plasmabigscreensuite.couchloomcast.platform.Shortcuts
 import io.github.plasmabigscreensuite.couchloomcast.ui.CouchloomNav
 import io.github.plasmabigscreensuite.couchloomcast.ui.DeviceNamed
@@ -62,7 +60,9 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         localNetworkDenied.value = !ok
         if (ok) discovery.start()
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> launchMirrorConsent() }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> requestAudioThenConsent() }
+    // Refused audio still mirrors the picture; the mirror screen says why there is no audio.
+    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> launchMirrorConsent() }
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { startTransfer(it) } }
     private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startTransfer(it) } }
     private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -126,20 +126,8 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
     private fun handleIntent(i: Intent?) {
         i ?: return
         when (i.action) {
-            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-                val input = ShareIntents.read(i)?.let { ShareIntents.withDetails(this, it) } ?: return
-                when (val out = ShareIntake.evaluate(input)) {
-                    is ShareOutcome.Accepted -> {
-                        // Sharing shortcut to a specific TV preselects it; the person still reviews on P08.
-                        Shortcuts.tvIdOf(i.getStringExtra(androidx.core.content.pm.ShortcutManagerCompat.EXTRA_SHORTCUT_ID))?.let { id ->
-                            if (controller.ui.value.tvs.any { it.tvId == id }) controller.selectTv(id)
-                        }
-                        controller.setPendingShare(out.share)
-                        incoming = Incoming.Share(++seq)
-                    }
-                    is ShareOutcome.Rejected -> controller.notice(out.reason.message())
-                }
-            }
+            // From the share sheet (ShareActivity classifies every share): what was shared waits in the controller.
+            ACTION_OPEN_SHARE -> incoming = Incoming.Share(++seq)
             // From the quick-share sheet: the preview for the shared link is already open in the controller.
             ACTION_OPEN_PREVIEW -> incoming = Incoming.Route(Routes.PREVIEW, ++seq)
             ACTION_OPEN_ROOM -> {
@@ -186,7 +174,15 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
     override fun requestMirrorConsent() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else launchMirrorConsent()
+        } else requestAudioThenConsent()
+    }
+
+    /** Android requires the audio permission to capture what the phone plays; the mirror screen says so first. */
+    private fun requestAudioThenConsent() {
+        val ui = controller.ui.value
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (MirrorAudio.needsPermission(ui.settings.mirrorAudio, Build.VERSION.SDK_INT, ui.tvPlaysAudio, granted)) audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        else launchMirrorConsent()
     }
 
     /** A fresh system consent every time; the result is used once by the service. */
@@ -218,6 +214,7 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         const val ACTION_SEND_LINK = "io.github.plasmabigscreensuite.couchloomcast.SEND_LINK"
         const val ACTION_OPEN_ROOM = "io.github.plasmabigscreensuite.couchloomcast.OPEN_ROOM"
         const val ACTION_OPEN_MIRROR = "io.github.plasmabigscreensuite.couchloomcast.OPEN_MIRROR"
+        const val ACTION_OPEN_SHARE = "io.github.plasmabigscreensuite.couchloomcast.OPEN_SHARE"
         const val ACTION_OPEN_PREVIEW = "io.github.plasmabigscreensuite.couchloomcast.OPEN_PREVIEW"
         const val EXTRA_TV_ID = "tv_id"
         const val PERMISSION_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"

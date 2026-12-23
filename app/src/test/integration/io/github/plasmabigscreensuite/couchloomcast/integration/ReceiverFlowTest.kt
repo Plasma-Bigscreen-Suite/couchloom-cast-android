@@ -1,5 +1,10 @@
 package io.github.plasmabigscreensuite.couchloomcast.integration
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
+import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.app.AppController
 import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.TransferUi
@@ -126,7 +131,7 @@ class ReceiverFlowTest {
         assertEquals(3, tv.log.count { it == "PUT /api/v1/transfers/t-1" })
 
         // Mirror signalling rides the same authenticated socket.
-        val mirrorId = runBlocking(main) { c.mirrorStart() }!!
+        val mirrorId = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
         val answer = runBlocking {
             withTimeout(10_000) {
                 val waiting = async { c.mirrorSignals.first() }
@@ -149,6 +154,51 @@ class ReceiverFlowTest {
         assertTrue(store.tvs.value.single().revoked)
         onMain { c.retryConnection() }
         assertEquals(Connection.Revoked, ui.connection)
+    }
+
+    private val hardwareH264 = object : EncoderAbility {
+        override fun hardware(codec: String) = codec == "H264"
+        override fun keepsUp(codec: String, width: Int, height: Int, fps: Int) = codec == "H264"
+    }
+
+    private fun trusted() {
+        tv.trust("fixture-token-d-1")
+        store.add(tv.tvId, "Living Room TV", tv.host, tv.port, tv.pin, "d-1", "fixture-token-d-1")
+        eventually("the TV to be listed") { ui.tvs.isNotEmpty() }
+        onMain { c.selectTv(tv.tvId) }
+        eventually("the connection") { ui.connection == Connection.Online }
+        onMain { c.setMirrorProfile(MirrorProfile.HIGH) }
+        eventually("the setting") { ui.settings.mirrorProfile == "high" }
+    }
+
+    @Test fun mirrorsToTheReleasedReceiverWithNothingItWouldRefuse() {
+        trusted()
+        val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }
+        assertEquals("only the command id: ${tv.mirrorRequests}", setOf("command_id"), tv.mirrorRequests.single().keys)
+        assertEquals("m-1", session!!.id)
+        assertEquals(30, session.plan.fps)
+        assertEquals(false, session.plan.audio)
+        // It has no stats either: that is no error, the TV's numbers are just missing.
+        onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
+        eventually("the stats request") { "GET /api/v1/mirror/m-1/stats" in tv.log }
+        assertEquals(null, ui.mirror.tvStats)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+    }
+
+    @Test fun mirrorsToANewReceiverWithTheProfileAndReadsItsStats() {
+        tv.mirrorCapabilities = buildJsonObject {
+            put("audio", true); put("video_codecs", JsonArray(listOf(JsonPrimitive("H264"), JsonPrimitive("VP8")))); put("stats", true)
+        }
+        trusted()
+        val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }!!
+        val body = tv.mirrorRequests.single()
+        assertEquals("high", body["profile"]!!.jsonPrimitive.content)
+        assertEquals("true", body["audio"]!!.jsonPrimitive.content)
+        assertEquals(60, session.plan.fps)
+        assertTrue(session.plan.audio)
+        onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
+        eventually("the TV's numbers") { ui.mirror.tvStats?.video?.presentedFps == 29.8 }
+        assertEquals(null, ui.mirror.tvStats!!.video!!.jitter)
     }
 
     @Test fun aSignedOutRequestIsRefusedAndMeansRemoved() {

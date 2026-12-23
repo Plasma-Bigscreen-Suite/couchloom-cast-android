@@ -45,10 +45,10 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
         return if (gatheringDone) sendEnd() else null
     }
 
-    /** A candidate the phone gathered. Only host candidates leave the phone. */
+    /** A candidate the phone gathered. Only host candidates on the local network leave the phone. */
     fun localCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int?): Step? {
         if (stage == Stage.ENDED) return null
-        if (!MirrorSignals.isHost(candidate)) { skippedCandidates++; return null }
+        if (!MirrorSignals.isLocalHost(candidate)) { skippedCandidates++; return null }
         hostCandidates++
         val message = MirrorSignals.candidate(candidate, sdpMid, sdpMLineIndex)
         if (stage == Stage.PREPARING) { pendingLocal += message; return null }
@@ -141,7 +141,8 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
         const val SOCKET_LOST = "Lost the connection to the TV. Mirroring stopped."
         const val PREPARE_FAILED = "Couldn’t prepare the video link."
         const val NO_ANSWER = "The TV didn’t answer. Mirroring stopped."
-        const val NO_ROUTE = "Your phone couldn’t reach the TV on this network. Check that both are on the same Wi-Fi."
+        /** The TV answered over the control connection (TCP), so it is there: only the video's UDP is stopped. */
+        const val NO_ROUTE = "The TV answered, but video couldn’t get through. If your phone and TV are on different networks, allow UDP between them. A VPN on the phone can also block it."
         const val NO_ADDRESS = "Your phone has no local network address to share from. Connect it to the TV’s Wi-Fi."
         const val NOT_SECURED = "The video link to the TV couldn’t be secured."
         const val LINK_LOST = "The link to the TV was lost."

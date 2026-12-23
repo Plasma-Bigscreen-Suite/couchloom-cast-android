@@ -60,6 +60,16 @@ class AppNavShareTest {
         assertEquals(Dest.More.route, h.route)
     }
 
+    @Test fun aDefaultTvThatIsGoneIsNotQuietlyReplaced() {
+        h.launch(host, start = Dest.More.route)
+        h.c.setShareTv("tv-gone"); rule.waitForIdle()
+        rule.onNodeWithText("The TV you chose is no longer paired").assertExists()
+        rule.onNodeWithText("Default TV for sharing").performClick()
+        rule.onNodeWithText("Ask each time").performClick()
+        // One TV and no other default: nothing to choose.
+        rule.onNodeWithText("Default TV for sharing").assertDoesNotExist()
+    }
+
     @Test fun aTvThatNeedsPairingAgainSaysSo() {
         h.pairOther("tv-bedroom", "Bedroom TV", "192.0.2.11")
         h.store.markRevoked("tv-bedroom")

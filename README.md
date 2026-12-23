@@ -42,6 +42,23 @@ On GrapheneOS, install it like any other app. Play services are neither needed n
 
 To use the released app instead, download `couchloom-cast-X.Y.Z.apk` from the [releases](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android/releases) and open it on the phone, or `adb install` it. A debug build and a release build are signed with different keys: uninstall one before installing the other.
 
+## Mirroring
+
+**More → Mirror screen → Quality** sets what a mirror aims for, and the app remembers it:
+
+| Quality | Picture, at most | Frames a second |
+| --- | --- | --- |
+| Automatic | 1280 × 720 | 30 |
+| Low latency | 1280 × 720 | 30 |
+| Balanced | 1920 × 1080 | 30 |
+| High quality | 1920 × 1080 | 60, if the TV says it can |
+
+A portrait screen uses the same limits turned. If the phone has no hardware encoder that keeps up, it sends 720p at 30 instead; while you mirror, the Quality row says what is really used. On a slow or lossy network the app lowers the bitrate first and the picture's size second, and goes back up when the network recovers. **Connection details**, off by default, shows the numbers while you mirror. The app measures its own connection once a second to do this; nothing leaves the two devices.
+
+**Share device audio**, off by default, sends what the phone plays along with the picture (Android 10 and later, and a TV whose receiver supports it). Turning it off or on while you mirror takes effect at once; a session started without it needs a new start. The phone keeps playing too. Apps can opt out of being captured, and calls are never captured: those stay silent on the TV.
+
+The phone and the TV talk to each other directly, with no STUN or TURN server. On separate networks (VLANs), the router must allow UDP between them as well as the TV's TCP port 8771. A VPN on the phone can block it too.
+
 ## Updates
 
 A release build keeps itself up to date from this repository's GitHub releases.
@@ -78,20 +95,31 @@ In any app with a Share button (IMDb, Spotify, Netflix, YouTube, a browser), tap
 
 ### Quick share
 
-With **Quick share** on (*More → Sharing*, on by default), a link that needs no choice goes to the TV in that one tap. A small sheet opens over the app you shared from and says what happens on the TV, for example *Opening The Shawshank Redemption (1994) in Stremio TV*. The sheet closes by itself 8 s after the TV confirms. Before then you can:
+With **Quick share** on (*More → Sharing*, on by default), a link that needs no choice goes to the TV in that one tap. A small sheet opens over the app you shared from and follows the cast on the TV, for example *Opening in Stremio TV…* and then *Opened in Stremio TV.* It counts as done only when the TV says so: a cast the TV accepted can still fail, and then the sheet says why. The sheet closes by itself 8 s after the TV confirms; anything else stays until you close it. Meanwhile you can:
 
 - **Undo**: cancels the request if the TV hasn't opened it yet, or stops it on the TV if it is playing and the player can stop. If it is already open and can't be stopped, the sheet says so and offers the remote.
-- **Change**: cancels a request the TV is still holding and opens the full preview, where you can pick another player or action.
+- **Change**: cancels a request the TV is still holding and opens the full preview, where you can pick another player or action, or one of the matches the TV offers next to a search.
 
-A link goes straight to the TV only when all of these are true. Otherwise Couchloom Cast opens its preview with the reason and nothing is sent:
+If music plays but its app could not open, the sheet says so, and **Try opening it again** opens the app without playing anything twice. If the answer from the TV gets lost, the phone asks the TV what became of the cast; it never sends one again by itself. If the TV doesn’t know the cast you can try again; the retry has the same id, so the TV can’t open it twice, and if the TV then can’t confirm it the sheet says so instead of offering another try.
+
+A link goes straight to the TV only when all of these are true. Otherwise nothing is sent, and Couchloom Cast opens its preview or the sheet gives the reason:
 
 1. Quick share is on and the share holds exactly one link.
-2. The TV is known: the Direct Share TV you tapped, your only paired TV, or the **Default TV for sharing** (shown under *Sharing* when two or more TVs are paired; *Ask each time* opens the TV list instead). The TV must not need pairing again.
+2. The TV is known: the Direct Share TV you tapped, your only paired TV, or the **Default TV for sharing** (shown under *Sharing* when two or more TVs are paired; *Ask each time* opens the TV list instead). The TV must not need pairing again. If the TV you named is off or no longer paired, the cast never goes to another one.
 3. The TV answers within 6 s.
-4. The TV's resolver found exactly one title, without a problem and without asking to confirm a title match, and has a default player for it.
+4. The TV's resolver found exactly one title, without a problem and without asking to confirm a title match, and has a default player for it. A search that the TV puts first also counts: the TV shows it in Couchside and nothing plays until someone picks a result.
 5. Your device is allowed to start it: the first of the TV's offered actions that your interrupt level allows (*Play now* if allowed, else *Ask on TV*). Guests and devices the TV blocks always get the preview.
 
-When the TV reports a problem but offers candidates (for example several titles with the same name), the preview lists them as choices; picking one sends it.
+When no app on the TV can open the title now, the sheet gives the TV’s reason (for example *Stremio TV is installed but cannot be controlled*); **Change** still lets you add it to the queue for an app that is only not answering. When the TV reports a problem but offers candidates (for example several titles with the same name), the preview lists them as choices; picking one sends it.
+
+### Links that come with a picture
+
+IMDb, Spotify, YouTube and others often attach a logo, poster or cover to the link they share. Couchloom Cast decides from the whole share, not from its type:
+
+- A link that names something to play on a service it knows, with one small picture that isn't from your gallery or camera: the link opens on the TV and the picture is ignored.
+- Photos, videos and audio, also with some web address in the caption: the files are sent.
+- Anything unclear, such as your own photo together with an IMDb link: the sheet asks, **Open the link** or **Send the picture**.
+- Only a picture from one of these apps: the sheet says there was no link. The picture is sent only if you ask for it.
 
 Shares with photos, videos or music files still open the app.
 
@@ -101,7 +129,7 @@ The phone keeps the first link in the shared text, removes trailing punctuation,
 
 | Links from | On the TV |
 | --- | --- |
-| IMDb title pages (`imdb.com`, `m.imdb.com`) | The title's page in Stremio TV. IMDb person pages are refused with a message. |
+| IMDb title pages (`imdb.com`, `m.imdb.com`, `imdb.to`) | The title's page in Stremio TV. IMDb person pages are refused with a message. |
 | Netflix, Disney+, Prime Video, Amazon Video, Apple TV, Max, Hulu, JustWatch, Rotten Tomatoes | The title's page in Stremio TV. |
 | TMDB, Trakt, Letterboxd (and `boxd.it`) | The title in Stremio TV when the page names its IMDb id, else a title search offered as a choice. |
 | Spotify (links, `spotify.link`, `spotify:` URIs, tracks, albums, playlists, episodes, shows), Apple Music, Tidal, Deezer, YouTube Music | Played through Music Assistant and Couchside, when Music Assistant has that service. |
@@ -175,7 +203,8 @@ uv run --no-project --with pillow python tools/compare_screens.py
 The recorded screens for P01, P02, P04, P05, P08–P15, P17–P19 and P21–P23 are committed in
 `docs/screens/`, with comparison sheets against `design/Phone/` (the design references for those
 screens, copied from couchloom-cast's `design/`). P25–P27 (the quick share sheet, the preview's
-choices and the default TV for sharing) are recorded too; they have no design reference yet. CI renders the screens on every run (into
+choices and the default TV for sharing), P28 and P29 (mirroring quality and connection details) are
+recorded too; they have no design reference yet. CI renders the screens on every run (into
 `app/build/ci-screens`, kept with the run) but does not compare pixels: Robolectric's native
 graphics renders slightly differently on macOS and Linux (0.3–1.9% of each screen's pixels). `docs/SCREENS.md` maps each
 screen ID to its composable, fixture and test, and lists the remaining differences from the
@@ -197,6 +226,7 @@ Robolectric downloads its Android runtime jars (API 29, 33 and 34) the first tim
 | `CAMERA` | Scan the pairing QR code on the TV. It is decoded on the phone with ZXing; no image leaves the phone. Optional: you can type the code instead. |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Show TV playback controls on the lock screen and in the notification shade while something you cast is playing. It stops when playback ends, when you turn off *Media controls*, or after the app has been idle. |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Screen mirroring. Android asks for consent every time, and a notification with **Stop** stays up while mirroring. |
+| `RECORD_AUDIO` | Only for **Share device audio** while mirroring. Android requires it to capture what the phone plays (Android 10 and later) and asks when you start mirroring with the switch on; the switch is off until you turn it on. The app never opens the microphone. Denied: the TV shows the picture without audio. |
 | `POST_NOTIFICATIONS` | Those two notifications, and the update notifications (an update waits for your confirmation, or for installs from this app to be allowed). Asked for on Android 13 and later right before mirroring starts. If it is denied, those notifications do not appear, but the app keeps working; App updates shows the same state. |
 | `REQUEST_INSTALL_PACKAGES` | Install a verified update from this app's GitHub releases ([Updates](#updates)). Android also needs you to allow **Install unknown apps** for Couchloom Cast once. |
 | `UPDATE_PACKAGES_WITHOUT_USER_ACTION` | Android 12 and later: install those updates without asking each time, once Couchloom Cast installed itself. |
@@ -215,7 +245,7 @@ See couchloom-cast's `protocol/CONTRACT.md` for the wire format.
 
 ## Contract fixtures
 
-The tests decode the contract's sample messages from `contract/fixtures/` (and `responses/`): a copy of couchloom-cast's `protocol/fixtures`. `contract/STAMP` records the contract version, protocol number and couchloom-cast commit it came from, and `contract/SHA256SUMS` lists every file's checksum. `ContractCopyTest` fails if the copy and the manifest disagree or if a fixture claims another protocol number than the stamp (and the app's `PROTOCOL_VERSION`). To refresh it after the contract changes:
+The tests decode the contract's sample messages from `contract/fixtures/` (and `responses/`): a copy of couchloom-cast's `protocol/fixtures`. `contract/STAMP` records the contract version, protocol number and couchloom-cast commit it came from, and `contract/SHA256SUMS` lists every file's checksum. `ContractCopyTest` fails if the copy and the manifest disagree or if a fixture claims another protocol number than the stamp (and the app's `PROTOCOL_VERSION`). To refresh the copy after the contract changes:
 
 ```sh
 sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast checkout
@@ -239,6 +269,7 @@ sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast chec
 | `app/src/main/java/…/ui` | Compose theme, components, screens and navigation. |
 | `app/src/main/java/…/media` | Media3 session that mirrors TV playback onto the phone's controls. |
 | `app/src/main/java/…/mirror` | MediaProjection plus WebRTC screen mirroring. |
+| `app/src/main/java/…/mirror/audio` | What the phone plays, as a stereo Opus track of the same WebRTC session. libwebrtc can only open the microphone, so `PlaybackRecordTransform` in `app/build.gradle.kts` points its recorder at the playback capture instead. |
 | `app/src/main/java/…/transfer` | Chunked local file transfer. |
 | `app/src/main/java/…/qr` | CameraX and ZXing QR scanning. |
 | `app/src/main/java/…/update` | Self-update: GitHub release check, checksum and signer verification, PackageInstaller session, daily WorkManager job. |

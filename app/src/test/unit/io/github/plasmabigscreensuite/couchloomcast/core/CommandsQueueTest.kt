@@ -55,6 +55,73 @@ class CommandReconcilerTest {
         assertEquals(Status.READY, c.result!!.status)
     }
 
+    private val confirmed = cmd.copy(phase = OutgoingCommand.Phase.CONFIRMED)
+
+    @Test fun theAnswerNeverHidesWhatFollowed() {
+        // The failure's event overtook the answer to the request that started it.
+        val failed = CommandReconciler.onEvent(cmd, "c-1", Status.FAILED, Detail("player_missing", "Not installed"), revision = 8)
+        val answer = CommandResult("c-1", Status.OPENING, itemId = "i-1", requestId = "r-1", revision = 7)
+        val out = CommandReconciler.onAnswer(failed, answer)
+        assertEquals(CommandResult("c-1", Status.FAILED, "i-1", "r-1", 8, Detail("player_missing", "Not installed")), out.result)
+        assertEquals(Status.FAILED, CommandReconciler.onAnswer(failed, answer.copy(revision = null)).result!!.status)
+        assertEquals("i-1", CommandReconciler.onAnswer(out, answer.copy(itemId = "i-2")).result!!.itemId)
+        // In the usual order it is taken.
+        assertEquals(answer, CommandReconciler.onAnswer(cmd.copy(phase = OutgoingCommand.Phase.SENDING), answer).result)
+        assertEquals(Status.PLAYING, CommandReconciler.onAnswer(failed, CommandResult("c-1", Status.PLAYING, revision = 9)).result!!.status)
+    }
+
+    @Test fun aLookupAfterAReconnectIsNews() {
+        val was = CommandReconciler.onEvent(cmd, "c-1", Status.OPENING, null, revision = 400)
+        val found = Reconciliation.Known(CommandResult("c-1", Status.READY, revision = 3))
+        assertEquals("an older answer of the same connection", Status.OPENING, CommandReconciler.apply(was, found).result!!.status)
+        assertEquals("the TV restarted and counts anew", Status.READY, CommandReconciler.apply(CommandReconciler.newConnection(was), found).result!!.status)
+        assertEquals(cmd, CommandReconciler.newConnection(cmd))
+    }
+
+    @Test fun aTakenCommandIsNotForgottenByAFailedLookup() {
+        val was = confirmed.copy(result = CommandResult("c-1", Status.OPENING))
+        for (r in listOf(Reconciliation.AskBeforeResend, Reconciliation.StillUncertain, Reconciliation.WrongTv("x"))) assertEquals(was, CommandReconciler.apply(was, r))
+        assertFalse(CommandReconciler.mayResend(was, tv))
+    }
+
+    @Test fun aRefusalOfASecondTryIsNoFailure() {
+        val first = cmd.copy(phase = OutgoingCommand.Phase.SENDING)
+        val again = first.copy(resent = true)
+        for (code in listOf("conflict", "expired")) {
+            val refused = CommandReconciler.onRefusal(first, code, "why")
+            assertEquals(code, OutgoingCommand.Phase.REJECTED, refused.phase)
+            assertEquals(Detail(code, "why"), refused.result!!.detail)
+            val doubt = CommandReconciler.onRefusal(again, code, "why")
+            assertEquals(code, CastStage.UNCONFIRMED, CastProgress.stage(doubt))
+            assertFalse("not offered again", CommandReconciler.mayResend(doubt, tv))
+        }
+        // Any other refusal is one: the TV looks the id up before anything else.
+        assertEquals(OutgoingCommand.Phase.REJECTED, CommandReconciler.onRefusal(again, "unavailable", "gone").phase)
+        // An event about it overtook the refusal.
+        val playing = CommandReconciler.onEvent(again, "c-1", Status.PLAYING, null)
+        assertEquals(playing, CommandReconciler.onRefusal(playing, "conflict", "why"))
+    }
+
+    @Test fun onlyNewsEndsTheDoubt() {
+        val was = confirmed.copy(result = CommandResult("c-1", Status.OPENING), unconfirmed = true)
+        assertTrue(CommandReconciler.apply(was, Reconciliation.Known(CommandResult("c-1", Status.OPENING))).unconfirmed)
+        assertFalse(CommandReconciler.apply(was, Reconciliation.Known(CommandResult("c-1", Status.READY))).unconfirmed)
+        assertFalse(CommandReconciler.apply(was, Reconciliation.Known(CommandResult("c-1", Status.OPENING, detail = Detail("uncertain")))).unconfirmed)
+        assertFalse(CommandReconciler.onEvent(was, "c-1", Status.OPENING, null).unconfirmed)
+    }
+
+    @Test fun theAppIsNamedAsTheTvReportsIt() {
+        val c = confirmed.copy(body = cmd.body.copy(player = "stremio"), players = mapOf("stremio" to "Stremio TV", "browser" to "Web browser"))
+        assertEquals("Stremio TV", c.playerName)
+        assertEquals("Web browser", c.copy(result = CommandResult("c-1", Status.OPENING, detail = Detail(player = "browser"))).playerName)
+        assertEquals("not the one that was asked for", "the TV app", c.copy(result = CommandResult("c-1", Status.OPENING, detail = Detail(player = "new-app"))).playerName)
+        fun reported(player: String?, name: String?) = c.copy(result = CommandResult("c-1", Status.OPENING, detail = Detail(player = player, playerName = name))).playerName
+        assertEquals("the TV names it", "New App", reported("new-app", "New App"))
+        assertEquals("Web browser", reported("browser", "Browser"))
+        assertEquals("the TV app", reported("new-app", " "))
+        assertEquals("the TV app", confirmed.playerName)
+    }
+
     @Test fun labelsFollowPermissions() {
         val all = listOf("play_now", "ask", "queue")
         assertEquals("Play now", ActionLabels.primary(all, "play_now")!!.label)

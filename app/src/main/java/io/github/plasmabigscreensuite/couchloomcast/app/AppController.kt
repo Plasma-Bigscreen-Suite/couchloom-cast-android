@@ -1,14 +1,23 @@
 package io.github.plasmabigscreensuite.couchloomcast.app
 
 import io.github.plasmabigscreensuite.couchloomcast.core.ActionLabels
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
+import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandIds
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandReconciler
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.core.Folded
 import io.github.plasmabigscreensuite.couchloomcast.core.LookupOutcome
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.MediaApp
 import io.github.plasmabigscreensuite.couchloomcast.core.PROTOCOL_VERSION
 import io.github.plasmabigscreensuite.couchloomcast.core.BoundCode
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.PairTarget
 import io.github.plasmabigscreensuite.couchloomcast.core.PairingCode
@@ -29,6 +38,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
+import io.github.plasmabigscreensuite.couchloomcast.net.MirrorOptions
 import io.github.plasmabigscreensuite.couchloomcast.net.PinMismatchException
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
 import io.github.plasmabigscreensuite.couchloomcast.net.staleRevision
@@ -196,7 +206,7 @@ class AppController(
                     is Folded.Updated -> setSnapshot(f.snapshot)
                     is Folded.Command -> {
                         setSnapshot(f.snapshot)
-                        _ui.update { u -> u.copy(commands = u.commands.map { CommandReconciler.onEvent(it, f.commandId, f.status, f.detail) }) }
+                        commands { CommandReconciler.onEvent(it, f.commandId, f.status, f.detail, f.snapshot.revision) }
                     }
                     Folded.NeedSnapshot -> runCatching { a.state() }.onSuccess { adoptSnapshot(tv, a, it) }
                     Folded.Revoked -> onRevoked(tv)
@@ -249,26 +259,63 @@ class AppController(
 
     // ---- command reliability ---------------------------------------------------------------------
 
-    private fun markInFlightUncertain() {
-        _ui.update { u -> u.copy(commands = u.commands.map {
-            if (it.phase == OutgoingCommand.Phase.SENDING) it.copy(phase = OutgoingCommand.Phase.UNCERTAIN) else it
-        }) }
+    /** Changes every command of the journal with [f]. */
+    private fun commands(f: (OutgoingCommand) -> OutgoingCommand) = _ui.update { u -> u.copy(commands = u.commands.map(f)) }
+
+    private fun markInFlightUncertain() = commands {
+        val c = CommandReconciler.newConnection(it)
+        if (c.phase == OutgoingCommand.Phase.SENDING) c.copy(phase = OutgoingCommand.Phase.UNCERTAIN) else c
     }
 
-    /** After every fresh snapshot: ask the TV about anything we are unsure of. Never resend here. */
+    /**
+     * After every fresh snapshot: ask the TV about anything we are unsure of, and about casts it had not
+     * finished opening, because what it said about them meanwhile is lost. Never resend here.
+     */
     private suspend fun reconcile(tv: PairedTv, a: ReceiverApi) {
-        val unsure = _ui.value.commands.filter { it.phase == OutgoingCommand.Phase.UNCERTAIN }
-        for (cmd in unsure) {
-            val lookup = try {
-                LookupOutcome.Found(a.commandStatus(cmd.commandId))
-            } catch (e: ApiException) {
-                if (e.code == "not_found") LookupOutcome.NotFound else LookupOutcome.Unreachable
-            } catch (e: IOException) { LookupOutcome.Unreachable }
-            val r = CommandReconciler.reconcile(cmd, tv.tvId, lookup)
-            _ui.update { u -> u.copy(commands = u.commands.map { if (it.commandId == cmd.commandId) CommandReconciler.apply(it, r) else it }) }
-            if (r is Reconciliation.Known) notice("Your cast reached ${tv.name}.")
+        for (cmd in _ui.value.commands.filter { it.phase != OutgoingCommand.Phase.SENDING && CastProgress.stage(it).let { s -> s.pending || s == CastStage.UNCONFIRMED } }) {
+            val r = lookUp(cmd, tv.tvId, a)
+            // The share sheet says it itself.
+            if (r is Reconciliation.Known && cmd.phase == OutgoingCommand.Phase.UNCERTAIN && _ui.value.quick?.commandId != cmd.commandId) {
+                notice("Your cast reached ${tv.name}.")
+            }
         }
     }
+
+    /** Asks the TV [tvId] what became of [cmd] and records it. */
+    private suspend fun lookUp(cmd: OutgoingCommand, tvId: String?, a: ReceiverApi): Reconciliation {
+        val lookup = try {
+            LookupOutcome.Found(a.commandStatus(cmd.commandId))
+        } catch (e: ApiException) {
+            if (e.code == "not_found") LookupOutcome.NotFound else LookupOutcome.Unreachable
+        } catch (e: IOException) { LookupOutcome.Unreachable }
+        val r = CommandReconciler.reconcile(cmd, tvId, lookup)
+        commands { if (it.commandId == cmd.commandId) CommandReconciler.apply(it, r) else it }
+        return r
+    }
+
+    /**
+     * Follows a sent command until the TV says how it ended. Its events normally do that; when they stay
+     * away the TV is asked every [CONFIRM_POLL_MS], and after [CONFIRM_LIMIT_MS] without news the cast is
+     * marked unconfirmed. It is never sent again from here.
+     */
+    private fun follow(commandId: String) = scope.launch {
+        var quiet = 0L
+        while (true) {
+            val before = _ui.value.command(commandId)?.takeIf { CastProgress.stage(it).pending } ?: return@launch
+            val news = { u: AppUi -> u.command(commandId)?.progress() != before.progress() }
+            if (withTimeoutOrNull(CONFIRM_POLL_MS) { _ui.first(news) } == null) {
+                api?.takeIf { _ui.value.activeTvId == before.body.tvId }?.let { lookUp(before, before.body.tvId, it) }
+                quiet += CONFIRM_POLL_MS
+            }
+            if (news(_ui.value)) { quiet = 0; continue }
+            // Someone at the TV may take their time to answer; the TV itself ends that wait.
+            val limit = if (CastProgress.stage(before) == CastStage.AWAITING) APPROVAL_LIMIT_MS else CONFIRM_LIMIT_MS
+            if (quiet >= limit) commands { if (it.commandId == commandId) it.copy(unconfirmed = true) else it }
+        }
+    }
+
+    /** What the TV said about a command, without the revision it said it at. */
+    private fun OutgoingCommand.progress() = Triple(phase, result?.status, result?.detail)
 
     // ---- sharing and preview ---------------------------------------------------------------------
 
@@ -324,9 +371,9 @@ class AppController(
     }
 
     private fun defaultPlayer(c: io.github.plasmabigscreensuite.couchloomcast.core.Candidate?) =
-        c?.players?.firstOrNull { it.default }?.id ?: c?.players?.firstOrNull()?.id
+        c?.players?.let { p -> p.firstOrNull { it.default } ?: p.firstOrNull { it.problem == null } ?: p.firstOrNull() }?.id
 
-    /** The person picked one of the TV's choices (a problem came with candidates); the preview shows that one. */
+    /** The person picked one of the TV's choices (with its problem, or next to a search); the preview shows that one. */
     fun chooseCandidate(index: Int) = _ui.update { u ->
         val p = u.preview ?: return@update u
         val c = p.resolve?.candidates?.getOrNull(index) ?: return@update u
@@ -356,34 +403,41 @@ class AppController(
         val r = p.resolve ?: return null
         val c = r.candidates.getOrNull(p.candidate) ?: return null
         val a = api ?: return null
+        // With no app that can open it now, the TV decides: it queues for one that is only away, or says why it can't.
+        val player = p.player.takeUnless { c.players.all { it.problem != null } }
         val body = CommandBody(
             commandId = p.commandId, tvId = p.tvId, previewId = r.previewId, candidate = p.candidate, action = action,
-            player = p.player, startTime = if (p.startTimeOn) c.startTime else null,
+            player = player, startTime = if (p.startTimeOn) c.startTime else null,
             rememberPlayer = p.rememberPlayer, private = u.settings.privateSession,
         )
-        val cmd = OutgoingCommand(body, p.tvName, c.media.title, c.media.artwork)
+        val cmd = OutgoingCommand(body, p.tvName, c.media.label, c.media.artwork, players = c.players.associate { it.id to it.name },
+            resent = u.command(p.commandId)?.let { it.resent || it.phase == OutgoingCommand.Phase.UNCERTAIN || it.phase == OutgoingCommand.Phase.NOT_RECEIVED } == true)
         _ui.update { it.copy(commands = it.commands.filter { x -> x.commandId != cmd.commandId } + cmd, preview = p.copy(sending = true)) }
         return cmd to a
     }
 
-    /** Sends [cmd] once and records the outcome. */
+    /** Sends [cmd] once, records the TV's answer and follows it from there. */
     private suspend fun deliver(cmd: OutgoingCommand, a: ReceiverApi): OutgoingCommand {
-        val out = try {
+        val step: (OutgoingCommand) -> OutgoingCommand = try {
             val res = a.command(cmd.body)
-            cmd.copy(phase = OutgoingCommand.Phase.CONFIRMED, result = res)
+            ({ CommandReconciler.onAnswer(it, res) })
         } catch (e: ApiException) {
-            cmd.copy(phase = OutgoingCommand.Phase.REJECTED, result = io.github.plasmabigscreensuite.couchloomcast.core.CommandResult(
-                cmd.commandId, Status.FAILED, detail = io.github.plasmabigscreensuite.couchloomcast.core.Detail(e.code, e.message)))
+            ({ CommandReconciler.onRefusal(it, e.code, e.message) })
         } catch (e: IOException) {
-            cmd.copy(phase = OutgoingCommand.Phase.UNCERTAIN)
+            // An event about it may have come before the connection broke: then the TV has it.
+            ({ if (it.phase == OutgoingCommand.Phase.CONFIRMED) it else it.copy(phase = OutgoingCommand.Phase.UNCERTAIN) })
         }
-        _ui.update { s -> s.copy(commands = s.commands.map { if (it.commandId == out.commandId) out else it },
-            preview = if (out.phase == OutgoingCommand.Phase.UNCERTAIN || out.phase == OutgoingCommand.Phase.REJECTED) s.preview?.copy(sending = false) else null,
-            pendingShare = if (out.phase == OutgoingCommand.Phase.CONFIRMED) null else s.pendingShare) }
+        commands { if (it.commandId == cmd.commandId) step(it) else it }
+        // Sent again and refused for its id or its preview: the TV may still say what became of it.
+        _ui.value.command(cmd.commandId)?.takeIf { it.unconfirmed }?.let { lookUp(it, _ui.value.activeTvId, a) }
+        val out = _ui.value.command(cmd.commandId)!!
+        val taken = out.phase == OutgoingCommand.Phase.CONFIRMED
+        _ui.update { s -> s.copy(preview = if (taken) null else s.preview?.copy(sending = false), pendingShare = if (taken) null else s.pendingShare) }
+        follow(cmd.commandId)
         return out
     }
 
-    /** P22 → the person pressed Play again after reconcile said the TV never got it. Same id, same TV. */
+    /** P22 → the person pressed Play again after reconcile said the TV doesn't know it. Same id, same TV. */
     fun resendAfterReview(commandId: String) {
         val cmd = _ui.value.commands.firstOrNull { it.commandId == commandId } ?: return
         if (!CommandReconciler.mayResend(cmd, _ui.value.activeTvId)) return
@@ -392,6 +446,27 @@ class AppController(
 
     fun cancelRequest(commandId: String) = scope.launch { runCatching { api?.commandCancel(commandId) } }
     fun requestToQueue(commandId: String) = scope.launch { runCatching { api?.commandToQueue(commandId) } }
+
+    /** Asks the TV to open the app's screen for a cast that plays without it. Nothing is played again. */
+    fun showOnTv(commandId: String) {
+        val cmd = _ui.value.command(commandId)?.takeIf(CastProgress::canShow) ?: return
+        val a = api
+        if (a == null || _ui.value.activeTvId != cmd.body.tvId) return showNote(commandId, "Couldn’t reach ${cmd.tvName}.")
+        showNote(commandId, "Asking ${cmd.tvName} again…")
+        scope.launch {
+            val note = try {
+                val res = a.commandShow(commandId)
+                commands { if (it.commandId == commandId) CommandReconciler.onAnswer(it, res) else it }
+                if (_ui.value.command(commandId)?.let(CastProgress::canShow) == true) "${cmd.playerName} still could not open. What plays goes on." else null
+            } catch (e: ApiException) { friendly(e) } catch (e: IOException) { "Couldn’t reach ${cmd.tvName}." }
+            showNote(commandId, note)
+            follow(commandId)
+        }
+    }
+
+    /** Says [text] where the person asked: on the share sheet, or as the app's notice. */
+    private fun showNote(commandId: String, text: String?) =
+        if (_ui.value.quick?.commandId == commandId) quick { it.copy(message = text) } else notice(text)
 
     // ---- quick share --------------------------------------------------------------------------------
 
@@ -402,51 +477,101 @@ class AppController(
     /**
      * A link shared to the app: sent at once when there is nothing to choose (QuickShare), otherwise
      * handed to the full app ([QuickShareUi.Phase.REVIEW]). [shortcutTvId] is the TV of a direct-share target.
+     * The same share again while it is still on its way (a double tap, a second sheet) changes nothing.
      */
     fun quickShare(share: PendingShare.Links, shortcutTvId: String?) {
-        quickJob?.cancel()
         val u = _ui.value
-        val url = share.chosen.url
+        if (u.quick?.let { it.share == share && it.shortcutTvId == shortcutTvId && onItsWay(it, u.quickStage) } == true) return
+        quickJob?.cancel()
         _ui.update { it.copy(pendingShare = share) }
         val prefs = settings.values.value
         val target = QuickShare.target(u.tvs.map { QuickShare.TvRef(it.tvId, !it.revoked && !it.identityChanged) },
             prefs.quickShare, prefs.shareTvId, shortcutTvId, share.links.size)
         if (target is QuickShare.Target.Review) {
-            _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.REVIEW, url, reason = target.reason)) }
+            // The app starts from the TV the person picked in the share sheet.
+            if (shortcutTvId != null && u.tvs.any { it.tvId == shortcutTvId }) selectTv(shortcutTvId)
+            _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.REVIEW, share, shortcutTvId, reason = target.reason)) }
             return
         }
         val tv = u.tvs.first { it.tvId == (target as QuickShare.Target.Tv).tvId }
-        _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.CONNECTING, url, tv.tvId, tv.name)) }
-        if (u.activeTvId != tv.tvId) selectTv(tv.tvId) else if (socketJob?.isActive != true) connect()
+        _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.CONNECTING, share, shortcutTvId, tv.tvId, tv.name)) }
+        when {
+            u.activeTvId != tv.tvId -> selectTv(tv.tvId)
+            // Between two tries to reconnect: try now instead of waiting.
+            socketJob?.isActive != true || u.connection is Connection.Offline -> retryConnection()
+        }
         quickJob = scope.launch {
             val preview = PreviewUi(tvId = tv.tvId, tvName = tv.name, link = share.chosen, commandId = CommandIds.new())
             val settled = withTimeoutOrNull(QUICK_CONNECT_MS) { _ui.first { it.connection != Connection.Connecting && it.connection != Connection.None } }
-            if (settled?.connection != Connection.Online) {
-                _ui.update { it.copy(preview = preview.copy(loading = false, error = "offline")) }
-                return@launch review(QuickShare.Reason.OFFLINE)
+            when (settled?.connection) {
+                Connection.Online -> {}
+                Connection.IdentityChanged, Connection.Revoked -> {
+                    _ui.update { it.copy(preview = preview.copy(loading = false, error = "offline")) }
+                    return@launch review(QuickShare.Reason.TV_UNUSABLE)
+                }
+                else -> return@launch quick { it.copy(phase = QuickShareUi.Phase.OFFLINE) }
             }
             _ui.update { it.copy(preview = preview) }
             quick { it.copy(phase = QuickShareUi.Phase.CHECKING) }
-            resolveNow(buildJsonObject { put("kind", "url"); put("url", url) })
+            resolveNow(buildJsonObject { put("kind", "url"); put("url", share.chosen.url) })
             val p = _ui.value.preview ?: return@launch
-            val r = p.resolve ?: return@launch review(if (p.error == "offline") QuickShare.Reason.OFFLINE else QuickShare.Reason.PROBLEM)
+            val r = p.resolve ?: return@launch quick {
+                if (p.error == "offline") it.copy(phase = QuickShareUi.Phase.OFFLINE) else it.copy(phase = QuickShareUi.Phase.BLOCKED, message = p.error)
+            }
             when (val d = QuickShare.decide(r, _ui.value.snapshot?.you)) {
                 is QuickShare.Decision.Review -> review(d.reason)
+                is QuickShare.Decision.Blocked -> quick { it.copy(phase = QuickShareUi.Phase.BLOCKED, message = d.message) }
                 is QuickShare.Decision.Send -> {
-                    val c = r.candidates.single()
                     _ui.update { it.copy(preview = p.copy(player = d.player)) }
-                    quick { it.copy(phase = QuickShareUi.Phase.SENDING, commandId = p.commandId, action = d.action, media = c.media,
-                        playerName = c.players.first { pl -> pl.id == d.player }.name) }
-                    val (cmd, a) = prepare(d.action) ?: return@launch review(QuickShare.Reason.OFFLINE)
-                    val out = deliver(cmd, a)
-                    quick { q -> when (out.phase) {
-                        OutgoingCommand.Phase.CONFIRMED -> q.copy(phase = QuickShareUi.Phase.SENT)
-                        OutgoingCommand.Phase.REJECTED -> q.copy(phase = QuickShareUi.Phase.FAILED, message = out.result?.detail?.message)
-                        else -> q.copy(phase = QuickShareUi.Phase.FAILED, message = "${tv.name} stopped answering. Couchloom Cast will check what happened when it reconnects.")
-                    } }
+                    val (cmd, a) = prepare(d.action) ?: return@launch quick { it.copy(phase = QuickShareUi.Phase.OFFLINE) }
+                    quick { it.copy(phase = QuickShareUi.Phase.SENDING, commandId = p.commandId, media = r.candidates[p.candidate].media) }
+                    deliverQuick(cmd, a)
                 }
             }
         }
+    }
+
+    private fun onItsWay(q: QuickShareUi, stage: CastStage?) = when (q.phase) {
+        QuickShareUi.Phase.CONNECTING, QuickShareUi.Phase.CHECKING, QuickShareUi.Phase.SENDING -> true
+        QuickShareUi.Phase.SENT -> stage?.pending == true
+        else -> false
+    }
+
+    /** Outside [quickJob]: another share must not cut off a command that is being sent. */
+    private fun deliverQuick(cmd: OutgoingCommand, a: ReceiverApi) = scope.launch {
+        deliver(cmd, a)
+        quick { if (it.commandId == cmd.commandId) it.copy(phase = QuickShareUi.Phase.SENT) else it }
+    }
+
+    /** A share that may mean its link or its files: the sheet asks. */
+    fun quickShareChoice(links: PendingShare.Links, files: PendingShare.Files, shortcutTvId: String?) =
+        _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.CHOOSE, links, shortcutTvId, files = files)) }
+
+    /** [app] shared a picture and no link: nothing is sent unless the person wants the picture on the TV. */
+    fun quickSharePicture(app: MediaApp, files: PendingShare.Files, shortcutTvId: String?) =
+        _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.PICTURE_ONLY, shortcutTvId = shortcutTvId, files = files, app = app)) }
+
+    /** The person chose the link. */
+    fun quickOpenLink() { _ui.value.quick?.let { q -> q.share?.let { quickShare(it, q.shortcutTvId) } } }
+
+    /** Shared files go to the app's transfer flow, to the TV of the direct-share target when there is one. */
+    fun shareFiles(files: PendingShare.Files, shortcutTvId: String?) {
+        if (shortcutTvId != null && _ui.value.tvs.any { it.tvId == shortcutTvId }) selectTv(shortcutTvId)
+        _ui.update { it.copy(pendingShare = files, quick = null) }
+    }
+
+    /**
+     * Try again: the whole share when nothing was sent, or the same command (same id) when the TV
+     * doesn't know it, which it can't open twice. A cast that may have reached the TV is never sent again.
+     */
+    fun quickRetry() {
+        val q = _ui.value.quick ?: return
+        val cmd = _ui.value.command(q.commandId) ?: return quickOpenLink()
+        val a = api
+        if (a == null || !CommandReconciler.mayResend(cmd, _ui.value.activeTvId)) return
+        val again = cmd.copy(phase = OutgoingCommand.Phase.SENDING, resent = true)
+        commands { if (it.commandId == cmd.commandId) again else it }
+        deliverQuick(again, a)
     }
 
     /** The full app takes over; the preview for this link is already open. */
@@ -471,7 +596,7 @@ class AppController(
     }
 
     private suspend fun undo(a: ReceiverApi, id: String, tvName: String): Pair<QuickShareUi.Phase, String?> {
-        val cmd = _ui.value.commands.first { it.commandId == id }
+        val cmd = _ui.value.command(id)!!
         val status = cmd.result?.status
         if (status in Status.terminal) return QuickShareUi.Phase.CANT_UNDO to "Nothing to undo."
         try {
@@ -497,19 +622,21 @@ class AppController(
         val q = _ui.value.quick ?: return
         val tvId = q.tvId ?: return
         val id = q.commandId
-        val status = _ui.value.commands.firstOrNull { it.commandId == id }?.result?.status
+        val status = _ui.value.command(id)?.result?.status
         if (id != null && status in QuickShare.cancellable) cancelRequest(id)
         previewLink(tvId, q.url)
         _ui.update { it.copy(quick = q.copy(phase = QuickShareUi.Phase.REVIEW, opensPreview = true)) }
     }
 
-    /** The share sheet closed. Before anything was sent this also stops the attempt. */
+    /** The person closed the share sheet. Before anything was sent this also stops the attempt; what was sent goes on. */
     fun clearQuickShare() {
-        if (_ui.value.quick?.phase in setOf(QuickShareUi.Phase.CONNECTING, QuickShareUi.Phase.CHECKING)) {
-            quickJob?.cancel(); _ui.update { it.copy(preview = null) }
-        }
-        _ui.update { it.copy(quick = null) }
+        val q = _ui.value.quick ?: return
+        if (q.commandId == null) quickJob?.cancel()
+        _ui.update { it.copy(quick = null, preview = null, pendingShare = null) }
     }
+
+    /** The full app takes the share over: the sheet goes, what it prepared stays. */
+    fun handOverQuickShare() = _ui.update { it.copy(quick = null) }
 
     fun setQuickShareOn(on: Boolean) = settings.set("quick_share", on)
     fun setShareTv(tvId: String?) = settings.setString("share_tv_id", tvId)
@@ -749,13 +876,64 @@ class AppController(
 
     // ---- mirror --------------------------------------------------------------------------------------------
 
-    fun mirrorPhase(phase: MirrorUi.Phase, message: String? = null, mirrorId: String? = null) =
-        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId)) }
+    fun mirrorPhase(phase: MirrorUi.Phase, message: String? = null, mirrorId: String? = null, quality: String? = null) =
+        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId, quality, it.mirror.detailsOpen)) }
 
-    suspend fun mirrorStart(): String? {
+    fun setMirrorProfile(profile: MirrorProfile) = settings.setString("mirror_profile", profile.id)
+
+    /** One mirror session: its id on the TV and what it uses. */
+    data class MirrorSession(val id: String, val plan: MirrorPlan)
+
+    /**
+     * Asks the TV for a mirror session with the chosen quality; [audio] asks it to play the phone's
+     * sound too. Null: it refused. The TV is asked first what it can do: a receiver from before
+     * `capabilities.mirror` refuses a request that says more than the command id.
+     */
+    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false): MirrorSession? {
         val a = api ?: return null
-        return runCatching { a.mirrorStart(CommandIds.new()).mirrorId }.getOrNull()
+        val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
+        return runCatching {
+            val tv = mirrorCapabilities(a)
+            val withAudio = audio && tv?.audio == true
+            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
+            MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
+        }.getOrNull()
     }
+
+    /** The connection details are on screen or not. */
+    fun showMirrorDetails(open: Boolean) = _ui.update { it.copy(mirror = it.mirror.copy(detailsOpen = open, details = emptyList(), tvStats = null)) }
+
+    /** The phone's own numbers, with the TV's latest next to them. */
+    fun mirrorMeasured(connection: String?, now: MirrorSample, previous: MirrorSample?) =
+        _ui.update { it.copy(mirror = it.mirror.copy(details = MirrorDetails.sections(connection, now, previous, it.mirror.tvStats))) }
+
+    /** The TV's numbers. An older receiver has none, and a failed read leaves none: old ones would pass for new. */
+    fun mirrorTvStats() {
+        val a = api ?: return
+        val id = _ui.value.mirror.mirrorId ?: return
+        scope.launch {
+            val stats = runCatching { a.mirrorStats(id) }.getOrNull()
+            _ui.update { if (it.mirror.detailsOpen) it.copy(mirror = it.mirror.copy(tvStats = stats)) else it }
+        }
+    }
+
+    /** Asks the active TV whether it plays phone audio. No answer leaves what is known. */
+    suspend fun checkTvAudio() {
+        mirrorCapabilities(api ?: return)
+    }
+
+    /** What the TV says it can do while mirroring; what it says about sound is kept. Null: an older receiver, or no answer. */
+    private suspend fun mirrorCapabilities(a: ReceiverApi): MirrorCapabilities? {
+        val tvId = _ui.value.activeTvId
+        val info = runCatching { a.info() }.getOrNull() ?: return null
+        val tv = info.capabilities.mirror
+        _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(tvId = tvId, tvPlays = tv?.audio == true)) }
+        return tv
+    }
+
+    /** The running session's audio ([included] null: no session) and why it has none. */
+    fun mirrorAudio(included: Boolean?, note: String? = null) =
+        _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(included = included, note = note)) }
 
     fun mirrorStopRemote(id: String) = apiCall { it.mirrorStop(id) }
 
@@ -891,5 +1069,11 @@ class AppController(
     companion object {
         /** How long a quick share waits for the TV to answer before handing over to the full app. */
         const val QUICK_CONNECT_MS = 6_000L
+        /** How long a sent cast may be silent before the TV is asked about it. */
+        const val CONFIRM_POLL_MS = 5_000L
+        /** Without news for this long the outcome is unknown. The TV gives an app about 40 s to open. */
+        const val CONFIRM_LIMIT_MS = 60_000L
+        /** The TV ends an unanswered question after 2 minutes and a choice of title after 5. */
+        const val APPROVAL_LIMIT_MS = 330_000L
     }
 }
