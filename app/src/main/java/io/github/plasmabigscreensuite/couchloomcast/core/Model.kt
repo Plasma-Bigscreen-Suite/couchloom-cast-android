@@ -289,7 +289,15 @@ data class InfoResponse(
     val artwork: String? = null,
     val androidApk: AndroidApk? = null,
     val airplay: AirPlayInfo? = null,
+    /** What this receiver can do beyond protocol 1's basics; `mirror` is null on older receivers. */
+    val capabilities: TvCapabilities = TvCapabilities(),
 )
+
+@Serializable
+data class TvCapabilities(val mirror: MirrorCapabilities? = null)
+
+@Serializable
+data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false)
 
 @Serializable
 data class AndroidApk(
@@ -330,7 +338,45 @@ data class ErrorEnvelope(val ok: Boolean = false, val error: ErrorBody)
 data class TransferCreated(val transferId: String, val chunk: Long)
 
 @Serializable
-data class MirrorCreated(val mirrorId: String, val ice: List<JsonElement> = emptyList())
+data class MirrorCreated(
+    val mirrorId: String,
+    val ice: List<JsonElement> = emptyList(),
+    /** The TV plays the phone's sound in this session. */
+    val audio: Boolean = false,
+)
+
+/** `GET /api/v1/mirror/{id}/stats`: seconds and bits per second; null is not measured. */
+@Serializable
+data class MirrorTvStats(
+    val connection: String? = null,
+    val since: Double? = null,
+    val video: MirrorTvVideo? = null,
+    val audio: MirrorTvAudio? = null,
+)
+
+@Serializable
+data class MirrorTvVideo(
+    val codec: String? = null,
+    val decoder: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val receivedFps: Double? = null,
+    val decodedFps: Double? = null,
+    val presentedFps: Double? = null,
+    val bitrate: Double? = null,
+    val packetsLost: Long? = null,
+    val jitter: Double? = null,
+    val dropped: Long? = null,
+    val pending: Long? = null,
+    val longestStall: Double? = null,
+    val renderer: MirrorTvRenderer? = null,
+)
+
+@Serializable
+data class MirrorTvRenderer(val backpressure: Boolean? = null, val restarts: Int? = null)
+
+@Serializable
+data class MirrorTvAudio(val state: String? = null, val codec: String? = null, val drift: Double? = null)
 
 @Serializable
 data class ImmichAlbumSummary(val id: String, val title: String, val count: Int = 0, val thumb: String? = null)

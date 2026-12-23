@@ -223,8 +223,8 @@ class MirrorSignalsTest {
         val bare = MirrorSignals.candidate("x", null, null)["candidate"] as JsonObject
         assertFalse("sdpMid" in bare)
         assertEquals(JsonNull, MirrorSignals.endOfCandidates()["candidate"])
-        assertTrue(MirrorSignals.isHost("candidate:1 1 udp 1 192.168.1.5 5000 typ host"))
-        assertFalse(MirrorSignals.isHost("candidate:1 1 udp 1 203.0.113.5 5000 typ srflx"))
+        assertTrue(MirrorSignals.isLocalHost("candidate:1 1 udp 1 192.168.1.5 5000 typ host"))
+        assertFalse(MirrorSignals.isLocalHost("candidate:1 1 udp 1 203.0.113.5 5000 typ srflx"))
     }
 
     @Test fun incoming() {

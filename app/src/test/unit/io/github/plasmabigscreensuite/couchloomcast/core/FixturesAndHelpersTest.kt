@@ -3,7 +3,6 @@ package io.github.plasmabigscreensuite.couchloomcast.core
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.github.plasmabigscreensuite.couchloomcast.media.RemoteSessionPolicy
-import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorSizing
 import io.github.plasmabigscreensuite.couchloomcast.qr.QrDecode
 import io.github.plasmabigscreensuite.couchloomcast.ui.parseHostPort
 import kotlinx.serialization.json.JsonPrimitive

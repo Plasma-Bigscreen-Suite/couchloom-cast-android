@@ -146,8 +146,8 @@ class ContractAdditionsTest {
         assertEquals(MirrorSignals.Incoming.EndOfCandidates, MirrorSignals.parse(MirrorSignals.endOfCandidates()))
         val c = MirrorSignals.parse(MirrorSignals.candidate("candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host", "0", 0))
         assertEquals("0", (c as MirrorSignals.Incoming.Candidate).sdpMid)
-        assertTrue(MirrorSignals.isHost("candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"))
-        assertFalse(MirrorSignals.isHost("candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 0.0.0.0 rport 0"))
+        assertTrue(MirrorSignals.isLocalHost("candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"))
+        assertFalse(MirrorSignals.isLocalHost("candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 0.0.0.0 rport 0"))
         // The phone never accepts an offer from the TV.
         assertNull(MirrorSignals.parse(JsonObject(mapOf("sdp" to offer["sdp"]!!))))
         // Why the TV ended a mirror that never showed a picture.
