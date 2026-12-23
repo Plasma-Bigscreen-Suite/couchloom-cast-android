@@ -1,0 +1,173 @@
+package io.github.plasmabigscreensuite.couchloomcast.core
+
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * The phone's half of one mirror session's signalling (CONTRACT §10), without libwebrtc: what goes
+ * to the TV and when, what the TV's messages ask of the peer connection, how far the link got, and
+ * the words the phone shows when it ends. The device-only transport just carries these steps to
+ * the native peer connection, so all of this runs in the JVM tests.
+ *
+ * Order on the wire: the offer (once its local description is set), then the host candidates
+ * gathered so far and later ones as they come, then `candidate: null`. Candidates gathered before
+ * the offer went out wait for it. The TV's answer is applied once; candidates from the TV that
+ * arrive before it wait for it. [log] gets one line per step for logcat, never an address.
+ */
+class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (String) -> Unit = {}) {
+    enum class Stage { PREPARING, OFFERED, ANSWERED, REACHED, CONNECTED, ENDED }
+
+    /** What the peer connection or the service has to do next. */
+    sealed interface Step {
+        data class ApplyAnswer(val sdp: String) : Step
+        data class AddCandidate(val candidate: String, val sdpMid: String?, val sdpMLineIndex: Int) : Step
+        data object Connected : Step
+        data class End(val message: String) : Step
+    }
+
+    var stage = Stage.PREPARING
+        private set
+    private val pendingLocal = mutableListOf<JsonObject>()
+    private var gatheringDone = false
+    private var hostCandidates = 0
+    private var skippedCandidates = 0
+    private val pendingRemote = mutableListOf<Step.AddCandidate>()
+
+    /** The local offer is set: send it, then whatever was gathered meanwhile. */
+    fun offer(sdp: String): Step? {
+        if (stage != Stage.PREPARING) return null
+        val codecs = videoCodecs(sdp)
+        log("offer: video codecs ${codecs.joinToString().ifEmpty { "none" }}")
+        if (codecs.isEmpty()) return end(NO_CODEC)
+        if (!send(MirrorSignals.offer(sdp))) return end(SOCKET_LOST)
+        stage = Stage.OFFERED
+        val queued = pendingLocal.toList().also { pendingLocal.clear() }
+        if (queued.any { !send(it) }) return end(SOCKET_LOST)
+        return if (gatheringDone) sendEnd() else null
+    }
+
+    /** A candidate the phone gathered. Only host candidates leave the phone. */
+    fun localCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int?): Step? {
+        if (stage == Stage.ENDED) return null
+        if (!MirrorSignals.isHost(candidate)) { skippedCandidates++; return null }
+        hostCandidates++
+        val message = MirrorSignals.candidate(candidate, sdpMid, sdpMLineIndex)
+        if (stage == Stage.PREPARING) { pendingLocal += message; return null }
+        return if (send(message)) null else end(SOCKET_LOST)
+    }
+
+    fun gatheringComplete(): Step? {
+        if (gatheringDone || stage == Stage.ENDED) return null
+        gatheringDone = true
+        log("gathered $hostCandidates host candidate(s), $skippedCandidates other(s) not sent")
+        return if (stage == Stage.PREPARING) null else sendEnd()
+    }
+
+    private fun sendEnd(): Step? = if (send(MirrorSignals.endOfCandidates())) null else end(SOCKET_LOST)
+
+    /** A `mirror_signal` from the TV, already matched to this session. */
+    fun remote(signal: JsonObject): List<Step> {
+        if (stage == Stage.ENDED) return emptyList()
+        return when (val m = MirrorSignals.parse(signal)) {
+            is MirrorSignals.Incoming.Answer -> {
+                if (stage != Stage.OFFERED) return emptyList()  // one answer only
+                stage = Stage.ANSWERED
+                log("answer: video codecs ${videoCodecs(m.sdp).joinToString().ifEmpty { "none" }}")
+                listOf(Step.ApplyAnswer(m.sdp)) + pendingRemote.toList().also { pendingRemote.clear() }
+            }
+            is MirrorSignals.Incoming.Candidate -> {
+                val step = Step.AddCandidate(m.candidate, m.sdpMid, m.sdpMLineIndex)
+                if (stage == Stage.OFFERED || stage == Stage.PREPARING) { pendingRemote += step; emptyList() } else listOf(step)
+            }
+            is MirrorSignals.Incoming.Problem -> {
+                log("the TV ended the mirror: ${m.code}")
+                listOf(end(m.message))
+            }
+            MirrorSignals.Incoming.EndOfCandidates, null -> emptyList()
+        }
+    }
+
+    /** libwebrtc's ICE connection state, by name (`CHECKING`, `CONNECTED`, `FAILED`, ...). */
+    fun ice(state: String): Step? {
+        if (stage == Stage.ENDED) return null
+        log("ICE $state")
+        return when (state) {
+            "CONNECTED", "COMPLETED" -> { if (stage < Stage.REACHED) stage = Stage.REACHED; null }
+            "FAILED" -> end(if (stage >= Stage.CONNECTED) LINK_LOST else noRoute())
+            else -> null
+        }
+    }
+
+    /** libwebrtc's peer connection state, by name: ICE and DTLS together. */
+    fun connection(state: String): Step? {
+        if (stage == Stage.ENDED) return null
+        log("connection $state")
+        return when (state) {
+            "CONNECTED" -> if (stage == Stage.CONNECTED) null else { stage = Stage.CONNECTED; Step.Connected }
+            "FAILED" -> end(
+                when {
+                    stage >= Stage.CONNECTED -> LINK_LOST
+                    stage == Stage.REACHED -> NOT_SECURED
+                    else -> noRoute()
+                },
+            )
+            "CLOSED" -> end(TV_CLOSED)
+            else -> null
+        }
+    }
+
+    /** Why a link that is still not connected after the wait failed, from how far it got. */
+    fun timeout(): Step.End = end(
+        when (stage) {
+            Stage.PREPARING -> PREPARE_FAILED
+            Stage.OFFERED -> NO_ANSWER
+            Stage.ANSWERED -> noRoute()
+            else -> NOT_SECURED
+        },
+    )
+
+    /** The transport could not go on ([reason] is already written for people). */
+    fun failed(reason: String): Step.End = end(reason)
+
+    private fun noRoute() = if (gatheringDone && hostCandidates == 0) NO_ADDRESS else NO_ROUTE
+
+    private fun end(message: String): Step.End {
+        stage = Stage.ENDED
+        log("ended: $message")
+        return Step.End(message)
+    }
+
+    companion object {
+        const val NO_CODEC = "This phone couldn’t offer a video format the TV can show."
+        const val SOCKET_LOST = "Lost the connection to the TV. Mirroring stopped."
+        const val PREPARE_FAILED = "Couldn’t prepare the video link."
+        const val NO_ANSWER = "The TV didn’t answer. Mirroring stopped."
+        const val NO_ROUTE = "Your phone couldn’t reach the TV on this network. Check that both are on the same Wi-Fi."
+        const val NO_ADDRESS = "Your phone has no local network address to share from. Connect it to the TV’s Wi-Fi."
+        const val NOT_SECURED = "The video link to the TV couldn’t be secured."
+        const val LINK_LOST = "The link to the TV was lost."
+        const val TV_CLOSED = "The TV closed the mirror."
+        const val ANSWER_REFUSED = "The TV’s answer couldn’t be used."
+
+        /**
+         * The video codecs an SDP offers, in order (retransmission and error correction are not
+         * codecs). An `m=video` line with port 0 is a rejected section and offers nothing: that is
+         * what libwebrtc writes when the sender has no codec for the section's direction.
+         */
+        fun videoCodecs(sdp: String): List<String> {
+            val codecs = mutableListOf<String>()
+            var inVideo = false
+            for (line in sdp.lineSequence().map { it.trimEnd('\r') }) {
+                if (line.startsWith("m=")) {
+                    val parts = line.split(' ')
+                    inVideo = parts[0] == "m=video" && parts.getOrNull(1) != "0"
+                } else if (inVideo && line.startsWith("a=rtpmap:")) {
+                    val name = line.substringAfter(' ').substringBefore('/').uppercase()
+                    if (name !in NOT_CODECS && name !in codecs) codecs += name
+                }
+            }
+            return codecs
+        }
+
+        private val NOT_CODECS = setOf("RTX", "RED", "ULPFEC", "FLEXFEC-03")
+    }
+}
