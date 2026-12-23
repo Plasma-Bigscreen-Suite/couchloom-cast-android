@@ -92,6 +92,7 @@ class PlaybackAudioSource(private val context: Context) : MirrorAudioSource {
         const val NO_MICROPHONE = -1
 
         private val lock = Any()
+        @SuppressLint("StaticFieldLeak") // Only while a mirror runs: stop() clears it.
         private var current: PlaybackAudioSource? = null
 
         /**
