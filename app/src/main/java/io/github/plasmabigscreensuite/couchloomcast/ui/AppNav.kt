@@ -16,10 +16,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
@@ -29,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import io.github.plasmabigscreensuite.couchloomcast.app.AppController
 import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
 import io.github.plasmabigscreensuite.couchloomcast.app.TransferUi
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
@@ -91,6 +94,7 @@ object Routes {
     const val READY = "ready"; const val MUSIC = "music"; const val PHOTOS = "photos"; const val ALBUMS = "albums"; const val PICKER = "picker"
     const val TRANSFER = "transfer"; const val MIRROR = "mirror"; const val HISTORY = "history"; const val TVS = "tvs"; const val HELP = "help"
     const val TRUST = "trust"; const val SOURCE = "source"; const val UPDATES = "updates"; const val SHARE_TV = "share_tv"
+    const val MIRROR_QUALITY = "mirror_quality"
 }
 
 private val NO_UPDATES = kotlinx.coroutines.flow.MutableStateFlow<UpdateUi?>(null)
@@ -457,9 +461,21 @@ fun CouchloomNav(
                     onDone = { controller.clearTransfer(); nav.popBackStack() }, onBack = { if (t.phase == TransferUi.Phase.SENDING) controller.cancelTransfer(); nav.popBackStack() })
             }
             composable(Routes.MIRROR) {
+                var details by rememberSaveable { mutableStateOf(false) }
+                // Measured only while this is on screen: not with the app in the background.
+                LifecycleStartEffect(details) {
+                    controller.showMirrorDetails(details)
+                    onStopOrDispose { controller.showMirrorDetails(false) }
+                }
                 MirrorScreen(tvName, ui.mirror.phase.name.lowercase().let { if (it == "awaiting_consent") "idle" else it }, ui.mirror.message,
                     onContinue = { controller.mirrorPhase(MirrorUi.Phase.AWAITING_CONSENT); host.requestMirrorConsent() },
-                    onStop = host::stopMirror, onClose = { nav.popBackStack() })
+                    onStop = host::stopMirror, onClose = { nav.popBackStack() },
+                    profile = MirrorProfile.of(ui.settings.mirrorProfile), quality = ui.mirror.quality, onQuality = { go(Routes.MIRROR_QUALITY) },
+                    detailsOpen = details, details = ui.mirror.details, onDetails = { details = it })
+            }
+            composable(Routes.MIRROR_QUALITY) {
+                MirrorQualityScreen(MirrorProfile.of(ui.settings.mirrorProfile), onPick = { controller.setMirrorProfile(it); nav.popBackStack() },
+                    onBack = { nav.popBackStack() })
             }
             composable(Routes.HISTORY) {
                 val zone = ZoneId.systemDefault()

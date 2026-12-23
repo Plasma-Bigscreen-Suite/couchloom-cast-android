@@ -1,13 +1,11 @@
 package io.github.plasmabigscreensuite.couchloomcast.mirror
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.view.Surface
+import io.github.plasmabigscreensuite.couchloomcast.core.FramePacer
 import org.webrtc.CapturerObserver
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.ThreadUtils
@@ -20,30 +18,36 @@ import org.webrtc.VideoSink
  * it when the phone turns. libwebrtc's own `ScreenCapturerAndroid` (1.3.10) changes size by
  * releasing its virtual display and creating another from the same projection, which Android 14
  * and later refuse (one virtual display per consent), so a rotation ended the picture there.
+ *
+ * The display itself draws at the captured size, so nothing is scaled or converted here: frames
+ * stay textures up to the encoder. [FramePacer] decides which go on, and when a still picture is
+ * sent again.
  */
-class ProjectionCapturer(private val consent: Intent, private val callback: MediaProjection.Callback) : VideoCapturer, VideoSink {
+class ProjectionCapturer(private val projection: MediaProjection) : VideoCapturer, VideoSink {
     private var helper: SurfaceTextureHelper? = null
     private var observer: CapturerObserver? = null
-    private var context: Context? = null
-    private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var surface: Surface? = null
+    private var pacer: FramePacer? = null
+    /** The next frame is one [tick] asked for: it was already accounted for. */
+    private var asked = false
+    private val tick = Runnable {
+        val h = helper ?: return@Runnable
+        if (pacer?.repeat(System.nanoTime()) == true) { asked = true; h.forceFrame() }
+        schedule(h)
+    }
 
     override fun initialize(helper: SurfaceTextureHelper, context: Context, observer: CapturerObserver) {
-        this.helper = helper; this.context = context; this.observer = observer
+        this.helper = helper; this.observer = observer
     }
 
     override fun startCapture(width: Int, height: Int, framerate: Int) {
         val h = helper!!
-        val manager = context!!.getSystemService(MediaProjectionManager::class.java)
-        val p = manager.getMediaProjection(Activity.RESULT_OK, consent) ?: throw IllegalStateException("no projection")
-        projection = p
-        // Android 14+: the callback must be registered before the virtual display is created.
-        p.registerCallback(callback, h.handler)
+        pacer = FramePacer(framerate)
         ThreadUtils.invokeAtFrontUninterruptibly(h.handler) {
             h.setTextureSize(width, height)
             val s = Surface(h.surfaceTexture).also { surface = it }
-            display = p.createVirtualDisplay("Couchloom Cast mirror", width, height, DPI, FLAGS, s, null, null)
+            display = projection.createVirtualDisplay("Couchloom Cast mirror", width, height, DPI, FLAGS, s, null, null)
         }
         observer?.onCapturerStarted(true)
         h.startListening(this)
@@ -61,21 +65,37 @@ class ProjectionCapturer(private val consent: Intent, private val callback: Medi
 
     override fun changeCaptureFormat(width: Int, height: Int, framerate: Int) = resize(width, height)
 
-    override fun onFrame(frame: VideoFrame) { observer?.onFrameCaptured(frame) }
+    /** On the helper's thread. A frame that is not passed on is just given back: no copy, no conversion. */
+    override fun onFrame(frame: VideoFrame) {
+        val h = helper ?: return
+        val now = System.nanoTime()
+        val send = asked || pacer?.changed(now) == true
+        asked = false
+        // Stamped with the time it is sent: a repeated picture keeps its old capture time, and the
+        // encoder skips anything not newer than the frame before.
+        if (send) observer?.onFrameCaptured(VideoFrame(frame.buffer, frame.rotation, now))
+        schedule(h)
+    }
+
+    private fun schedule(h: SurfaceTextureHelper) {
+        val wait = pacer?.waitAfter(System.nanoTime()) ?: return
+        h.handler.removeCallbacks(tick)
+        h.handler.postDelayed(tick, wait / 1_000_000 + 1)
+    }
 
     override fun stopCapture() {
         val h = helper ?: return
         ThreadUtils.invokeAtFrontUninterruptibly(h.handler) {
+            pacer = null
+            h.handler.removeCallbacks(tick)
             h.stopListening()
             observer?.onCapturerStopped()
             display?.release(); display = null
             surface?.release(); surface = null
-            projection?.unregisterCallback(callback)
-            projection?.stop(); projection = null
         }
     }
 
-    override fun dispose() { helper = null; observer = null; context = null }
+    override fun dispose() { helper = null; observer = null }
 
     override fun isScreencast() = true
 

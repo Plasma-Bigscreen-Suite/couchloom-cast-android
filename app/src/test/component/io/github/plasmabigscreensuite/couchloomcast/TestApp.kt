@@ -9,6 +9,9 @@ import android.database.MatrixCursor
 import android.provider.OpenableColumns
 import android.net.Uri
 import android.os.Looper
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
@@ -29,6 +32,12 @@ class TestApp : CouchloomApplication() {
 
     override fun newSealer(): TokenSealer = PlainSealer()
     override fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi { endpoints += endpoint; return api }
+    /** What the phone can encode: nothing in hardware, unless a test says so. */
+    var hardware: Set<String> = emptySet()
+    override val encoders = object : EncoderAbility {
+        override fun hardware(codec: String) = codec in hardware
+        override fun keepsUp(codec: String, width: Int, height: Int, fps: Int) = codec in hardware
+    }
     override fun newMirrorTransport(context: Context): MirrorTransport { transport.created++; return transport }
 
     /** Pairs the fixture TV at [host]:[port] and connects to it. */
@@ -49,13 +58,18 @@ class FakeMirrorTransport : MirrorTransport {
     var created = 0
     var result: Intent? = null
     lateinit var listener: MirrorTransport.Listener
+    lateinit var plan: MirrorPlan
+    /** What libwebrtc would report next; null: no report comes. */
+    var stats: (() -> List<MirrorStat>)? = null
 
-    override fun start(projectionResult: Intent, width: Int, height: Int, listener: MirrorTransport.Listener) {
-        calls += "start ${width}x$height"; result = projectionResult; this.listener = listener
+    override fun start(projectionResult: Intent, width: Int, height: Int, plan: MirrorPlan, listener: MirrorTransport.Listener) {
+        calls += "start ${width}x$height"; result = projectionResult; this.plan = plan; this.listener = listener
     }
     override fun applyAnswer(sdp: String) { calls += "answer $sdp" }
     override fun addCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) { calls += "candidate $candidate $sdpMid $sdpMLineIndex" }
     override fun resize(width: Int, height: Int) { calls += "resize ${width}x$height" }
+    override fun setFloor(kbps: Int) { calls += "floor $kbps" }
+    override fun stats(result: (List<MirrorStat>) -> Unit) { stats?.let { result(it()) } }
     override fun stop() { calls += "stop" }
 }
 

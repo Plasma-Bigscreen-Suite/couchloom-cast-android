@@ -9,7 +9,14 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.TestApp
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvVideo
+import io.github.plasmabigscreensuite.couchloomcast.core.TvCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.idle
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
@@ -301,12 +308,87 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertEquals(MirrorService.ACTION_STOP, stop.action)
     }
 
-    @Test fun sizingKeepsTheAspectWithEvenEdges() {
-        assertEquals(576 to 1280, MirrorSizing.scale(1080, 2400))
-        assertEquals(1280 to 576, MirrorSizing.scale(2400, 1080))
-        assertEquals(720 to 1280, MirrorSizing.scale(0, 0))
-        assertEquals(320 to 470, MirrorSizing.scale(321, 471))
-        assertEquals(2 to 1280, MirrorSizing.scale(1, 4000))
+    // ---- quality, rate and details -----------------------------------------------------------------------
+
+    /** What libwebrtc reports [seconds] into a session whose TV reports [loss]. */
+    private fun report(seconds: Int, loss: Double = 0.0) = listOf(
+        MirrorStat("outbound-rtp", "O", mapOf("kind" to "video", "framesEncoded" to 30L * seconds, "bytesSent" to 250_000L * seconds)),
+        MirrorStat("remote-inbound-rtp", "R", mapOf("kind" to "video", "fractionLost" to loss, "roundTripTime" to 0.01, "roundTripTimeMeasurements" to seconds.toLong())),
+    )
+
+    private fun capable(vararg codecs: String) {
+        val info = app.api.onInfo()
+        app.api.onInfo = { info.copy(capabilities = TvCapabilities(MirrorCapabilities(videoCodecs = codecs.toList(), stats = true))) }
+    }
+
+    private fun live(): ServiceController<MirrorService> {
+        app.pair()
+        return launch().also { app.transport.listener.connectionState("CONNECTED"); idle() }
+    }
+
+    @Test fun theChosenQualityReachesTheTvAndTheTransport() {
+        capable("H264", "VP8")
+        app.hardware = setOf("H264")
+        app.controller.setMirrorProfile(MirrorProfile.HIGH)
+        live()
+        assertTrue(app.api.calls.toString(), app.api.called("mirrorStart high false"))
+        assertEquals(MirrorPlan.of(MirrorProfile.HIGH, app.encoders, MirrorCapabilities(videoCodecs = listOf("H264", "VP8"))), app.transport.plan)
+        assertEquals("High quality: up to 1080p, 60 frames a second", ui.mirror.quality)
+    }
+
+    @Test fun aLossyLinkLowersTheFloorAndThePicture() {
+        live()
+        var seconds = 0
+        app.transport.stats = { report(++seconds) }
+        waitFor(5)
+        assertEquals("a healthy link is left alone", 1, app.transport.calls.size)
+        app.transport.stats = { report(++seconds, loss = 0.5) }
+        waitFor(1)
+        val floor = app.transport.plan.floorKbps
+        assertEquals("floor ${floor / 2}", app.transport.calls[1])
+        waitFor(8)
+        assertEquals("floor 200", app.transport.calls.last { it.startsWith("floor") })
+        val start = app.transport.calls.first().removePrefix("start ").split('x').map { it.toInt() }
+        val now = app.transport.calls.last { it.startsWith("resize") }.removePrefix("resize ").split('x').map { it.toInt() }
+        assertEquals("half the size, same shape", start.map { it / 2 / 2 * 2 }, now)
+        // Nothing is asked of a transport that is gone.
+        val c = app.transport.stats
+        app.transport.listener.revoked(); idle()
+        val calls = app.transport.calls.size
+        app.transport.stats = c
+        waitFor(3)
+        assertEquals(calls, app.transport.calls.size)
+    }
+
+    @Test fun aReportThatArrivesAfterTheStopIsDropped() {
+        live()
+        app.transport.stats = { app.transport.listener.revoked(); report(1, loss = 0.9) }
+        waitFor(1)
+        assertEquals("stop", app.transport.calls.last())
+        assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
+    }
+
+    @Test fun detailsAreGatheredOnlyWhileTheyAreLookedAt() {
+        app.api.onMirrorStats = { MirrorTvStats(video = MirrorTvVideo(presentedFps = 29.7)) }
+        live()
+        var seconds = 0
+        app.transport.stats = { report(++seconds) }
+        waitFor(3)
+        assertFalse(app.api.called("mirrorStats"))
+        assertTrue(ui.mirror.details.isEmpty())
+        app.controller.showMirrorDetails(true)
+        waitFor(3)
+        assertTrue(app.api.called("mirrorStats m-1"))
+        val rows = ui.mirror.details.flatMap { it.rows }.associate { it.label to it.value }
+        assertEquals("Connected", rows["Connection"])
+        assertEquals("30 frames a second", rows["Encoded"])
+        assertEquals("2.0 Mbit/s", rows["Bitrate"])
+        assertEquals("30 frames a second", rows["Shown"])
+        app.controller.showMirrorDetails(false)
+        val asked = app.api.calls.size
+        waitFor(3)
+        assertEquals(asked, app.api.calls.size)
+        assertTrue(ui.mirror.details.isEmpty())
     }
 }
 
@@ -321,14 +403,50 @@ class MirrorServiceUTest : MirrorServiceBase() {
         // Capture started: the content is the portrait screen, as captured already.
         app.transport.listener.contentSize(1080, 2400); idle()
         assertEquals(1, app.transport.calls.size)
-        // The phone turns: landscape, then back.
+        waitFor(1)
+        // The phone turns: landscape at once, then back.
         app.transport.listener.contentSize(2400, 1080); idle()
+        assertEquals("resize 1280x576", app.transport.calls.last())
+        waitFor(1)
         app.transport.listener.contentSize(1080, 2400); idle()
         assertEquals(listOf("resize 1280x576", "resize 576x1280"), app.transport.calls.drop(1))
         // A display configuration change is left to the content callback.
         RuntimeEnvironment.setQualifiers("w800dp-h360dp-xxhdpi")
         c.get().onConfigurationChanged(Configuration(app.resources.configuration))
+        waitFor(1)
         assertEquals(3, app.transport.calls.size)
+    }
+
+    @Test fun aPhoneTurnedBackAndForthCostsTwoSizesAtMost() {
+        app.pair()
+        launch()
+        // Four turns within a moment, ending in landscape: the first counts at once, then only the last.
+        listOf(2400 to 1080, 1080 to 2400, 2400 to 1080, 1080 to 2400).forEach { (w, h) -> app.transport.listener.contentSize(w, h); idle() }
+        assertEquals(listOf("resize 1280x576"), app.transport.calls.drop(1))
+        waitFor(1)
+        assertEquals(listOf("resize 1280x576", "resize 576x1280"), app.transport.calls.drop(1))
+        // Back where it was within the moment: nothing more to do.
+        listOf(2400 to 1080, 1080 to 2400, 2400 to 1080).forEach { (w, h) -> app.transport.listener.contentSize(w, h); idle() }
+        waitFor(1)
+        assertEquals(3, app.transport.calls.drop(1).size)
+    }
+
+    @Test fun aResizedSharedAppOrSplitKeepsItsShape() {
+        app.pair()
+        launch()
+        app.transport.listener.contentSize(1080, 1180); idle()
+        assertEquals("resize 720x786", app.transport.calls.last())
+    }
+}
+
+/** A mirror started with the phone already in landscape. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = TestApp::class, qualifiers = "w800dp-h360dp-land-xxhdpi")
+class MirrorServiceLandscapeTest : MirrorServiceBase() {
+    @Test fun startsInLandscape() {
+        app.pair()
+        launch()
+        assertEquals("start 1280x576", app.transport.calls.single())
     }
 }
 

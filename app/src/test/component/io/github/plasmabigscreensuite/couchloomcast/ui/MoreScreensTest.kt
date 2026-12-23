@@ -5,6 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.ui.screens.MirrorQualityScreen
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -283,6 +287,42 @@ class MoreScreensTest {
         rule.onNodeWithText("Try again").performClick()
         rule.onNodeWithContentDescription("Close").performClick()
         assertEquals(listOf("continue", "stop", "stop", "continue", "close"), taps)
+    }
+
+    @Test fun mirrorQualityAndDetails() {
+        var phase by mutableStateOf("idle")
+        var quality by mutableStateOf<String?>(null)
+        var open by mutableStateOf(false)
+        var details by mutableStateOf(emptyList<MirrorDetails.Section>())
+        rule.show {
+            MirrorScreen("Living Room TV", phase, null, profile = MirrorProfile.LOW_LATENCY, quality = quality, onQuality = { taps += "quality" },
+                detailsOpen = open, details = details, onDetails = { taps += "details $it"; open = it })
+        }
+        rule.onNodeWithText("Low latency").assertIsDisplayed()
+        rule.onNodeWithText("Quality").performClick()
+        rule.onNodeWithText("Connection details").assertDoesNotExist()
+        // Live: what is in use, which can't be changed now, and the details on request.
+        phase = "live"; quality = "Low latency: up to 720p, 30 frames a second"
+        rule.onNodeWithText("Low latency: up to 720p, 30 frames a second").assertIsDisplayed().assertHasNoClickAction()
+        rule.onNodeWithText("Connection details").assert(hasState("Off")).performClick()
+        rule.onNodeWithText("Measuring…").assertIsDisplayed()
+        details = listOf(MirrorDetails.Section("Phone", listOf(MirrorDetails.Row("Encoded", "30 frames a second"), MirrorDetails.Row("Jitter", MirrorDetails.MISSING))))
+        rule.onNodeWithText("Measuring…").assertDoesNotExist()
+        rule.onNodeWithText("PHONE").assert(isHeading())
+        rule.onNodeWithText("30 frames a second").assertIsDisplayed()
+        rule.onNodeWithText("Not available").assertIsDisplayed()
+        rule.onNodeWithText("Connection details").performClick()
+        rule.onNodeWithText("30 frames a second").assertDoesNotExist()
+        assertEquals(listOf("quality", "details true", "details false"), taps)
+    }
+
+    @Test fun mirrorQualityChoices() {
+        rule.show { MirrorQualityScreen(MirrorProfile.BALANCED, onPick = { taps += it.id }, onBack = { taps += "back" }) }
+        rule.onNodeWithText("Adapts to your network and phone").assertIsDisplayed()
+        rule.onNode(hasText("Balanced") and hasContentDescription("Selected")).assertIsDisplayed()
+        rule.onNodeWithText("High quality").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf("high", "back"), taps)
     }
 
     // ---- setup help, trust, source picker ---------------------------------------------------------------

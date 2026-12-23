@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
@@ -22,6 +23,11 @@ import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.R
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorRateControl
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSizing
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,21 +37,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.math.max
-import kotlin.math.roundToInt
-
-/** Capture size: the screen's aspect ratio with the long edge at most [maxEdge], even dimensions. */
-object MirrorSizing {
-    fun scale(width: Int, height: Int, maxEdge: Int = 1280): Pair<Int, Int> {
-        val long = max(width, height)
-        if (long <= 0) return 720 to 1280
-        val f = if (long > maxEdge) maxEdge.toDouble() / long else 1.0
-        fun even(v: Double) = (v.roundToInt() / 2 * 2).coerceAtLeast(2)
-        return even(width * f) to even(height * f)
-    }
-}
 
 /**
  * The native side of a mirror session, behind an interface so the service and its lifecycle do
@@ -70,11 +64,15 @@ interface MirrorTransport {
         fun revoked()
     }
 
-    fun start(projectionResult: Intent, width: Int, height: Int, listener: Listener)
+    fun start(projectionResult: Intent, width: Int, height: Int, plan: MirrorPlan, listener: Listener)
     fun applyAnswer(sdp: String)
     fun addCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int)
     /** Rotation or a resized shared app: the one capture changes size, keeping its consent. */
     fun resize(width: Int, height: Int)
+    /** The bitrate stays at least this high, whatever the TV's estimate says ([MirrorRateControl]). */
+    fun setFloor(kbps: Int)
+    /** The video's statistics, once, on any thread; never called when there are none. */
+    fun stats(result: (List<MirrorStat>) -> Unit)
     fun stop()
 }
 
@@ -90,7 +88,15 @@ class MirrorService : Service() {
     private var link: MirrorLink? = null
     private var mirrorId: String? = null
     private var signalJob: Job? = null
+    private var plan: MirrorPlan? = null
+    private var rate: MirrorRateControl? = null
+    /** The size of what is shared, before it is made to fit [plan]. */
+    private var content: Pair<Int, Int>? = null
     private var size: Pair<Int, Int>? = null
+    private var turning: Job? = null
+    private var watching: Job? = null
+    private var connection: String? = null
+    private var sample: MirrorSample? = null
     private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -107,16 +113,21 @@ class MirrorService : Service() {
         controller.acquire()
         controller.mirrorPhase(MirrorUi.Phase.CONNECTING)
         scope.launch {
-            val id = controller.mirrorStart()
-            if (id == null) { finish("The TV couldn’t start mirroring. Nothing was captured."); return@launch }
+            val session = controller.mirrorCreate(app.encoders)
+            if (session == null) { finish("The TV couldn’t start mirroring. Nothing was captured."); return@launch }
+            val id = session.id
             mirrorId = id
+            val p = session.plan.also { plan = it }
+            rate = MirrorRateControl(p.floorKbps, p.longEdge)
+            Log.i(TAG, "$id: $p")
             val l = MirrorLink(send = { payload -> controller.sendMirrorSignal(id, payload) }) { Log.i(TAG, "$id: $it") }
             link = l
-            val first = currentSize().also { size = it }
+            content = displaySize()
+            val first = fitted(p).also { size = it }
             val t = app.newMirrorTransport(this@MirrorService).also { transport = it }
             signalJob = controller.mirrorSignals.filter { it["mirror_id"]?.jsonPrimitive?.content == id }
                 .onEach { signal -> l.remote(signal).forEach(::apply) }.launchIn(scope)
-            t.start(result, first.first, first.second, listener(l))
+            t.start(result, first.first, first.second, p, listener(l))
             // A link that never connects is a failure, not something to keep trying in the background.
             // The TV gives up after 20 s and says why; this wait is a little longer so its reason wins.
             delay(CONNECT_WAIT_MS)
@@ -131,8 +142,8 @@ class MirrorService : Service() {
         override fun candidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) = later { apply(l.localCandidate(candidate, sdpMid, sdpMLineIndex)) }
         override fun gatheringComplete() = later { apply(l.gatheringComplete()) }
         override fun iceState(state: String) = later { apply(l.ice(state)) }
-        override fun connectionState(state: String) = later { apply(l.connection(state)) }
-        override fun contentSize(width: Int, height: Int) = later { follow(width, height) }
+        override fun connectionState(state: String) = later { connection = state; apply(l.connection(state)) }
+        override fun contentSize(width: Int, height: Int) = later { content = width to height; turn() }
         override fun failed(reason: String) = later { apply(l.failed(reason)) }
         override fun revoked() = later { finish(null) }
     }
@@ -143,7 +154,8 @@ class MirrorService : Service() {
             is MirrorLink.Step.ApplyAnswer -> t.applyAnswer(step.sdp)
             is MirrorLink.Step.AddCandidate -> t.addCandidate(step.candidate, step.sdpMid, step.sdpMLineIndex)
             MirrorLink.Step.Connected -> {
-                (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId)
+                (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId, quality = plan?.summary)
+                watch()
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
             }
             is MirrorLink.Step.End -> finish(step.message)
@@ -151,14 +163,57 @@ class MirrorService : Service() {
         }
     }
 
-    /** A new screen or content size: the capture follows when the scaled size changes. */
-    private fun follow(width: Int, height: Int) {
+    /**
+     * The shared content changed size. The capture follows at once; more changes right after it
+     * (a phone turned back and forth, a split being dragged) wait and only the last one counts,
+     * since each new size costs a keyframe.
+     */
+    private fun turn() {
+        if (turning?.isActive == true) return
+        follow()
+        turning = scope.launch { delay(TURN_WAIT_MS); follow() }
+    }
+
+    /** The capture takes the size that fits the content now, when that differs. */
+    private fun follow() {
         val t = transport ?: return
-        val next = MirrorSizing.scale(width, height)
+        val next = fitted(plan ?: return)
         if (next == size) return
         size = next
         Log.i(TAG, "capture size ${next.first}x${next.second}")
         t.resize(next.first, next.second)
+    }
+
+    private fun fitted(p: MirrorPlan): Pair<Int, Int> {
+        val (w, h) = content ?: (0 to 0)
+        return MirrorSizing.scale(w, h, p.longEdge, p.shortEdge, rate?.setting?.reduce ?: 1.0)
+    }
+
+    /**
+     * Once a second while live: the link's own numbers move the bitrate floor and the picture size,
+     * and fill the connection details while someone looks at them (only then is the TV asked too).
+     */
+    private fun watch() {
+        val controller = (application as CouchloomApplication).controller
+        watching = scope.launch {
+            while (isActive) {
+                delay(WATCH_MS)
+                transport?.stats { stats -> scope.launch { measured(MirrorSample.of(stats, SystemClock.elapsedRealtime() / 1000.0)) } }
+                if (controller.ui.value.mirror.detailsOpen) controller.mirrorTvStats()
+            }
+        }
+    }
+
+    private fun measured(now: MirrorSample) {
+        val t = transport ?: return
+        rate?.update(now, now.at)?.let { next ->
+            Log.i(TAG, "bitrate floor ${next.floorKbps} kbit/s, size 1/${next.reduce}")
+            t.setFloor(next.floorKbps)
+            follow()
+        }
+        val controller = (application as CouchloomApplication).controller
+        if (controller.ui.value.mirror.detailsOpen) controller.mirrorMeasured(connection, now, sample)
+        sample = now
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -166,11 +221,9 @@ class MirrorService : Service() {
         // Android 14+ reports the captured content's own size (contentSize), which is also right
         // when one app is shared; the display's size is only used before that.
         if (Build.VERSION.SDK_INT >= 34) return
-        val (w, h) = displaySize()
-        follow(w, h)
+        content = displaySize()
+        turn()
     }
-
-    private fun currentSize(): Pair<Int, Int> { val (w, h) = displaySize(); return MirrorSizing.scale(w, h) }
 
     /** The default display's size in its current orientation. */
     private fun displaySize(): Pair<Int, Int> {
@@ -187,6 +240,8 @@ class MirrorService : Service() {
         stopped = true
         val controller = (application as CouchloomApplication).controller
         signalJob?.cancel()
+        watching?.cancel()
+        turning?.cancel()
         Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")
         transport?.stop(); transport = null
         mirrorId?.let { controller.mirrorStopRemote(it) }
@@ -227,6 +282,8 @@ class MirrorService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val TAG = "CouchloomMirror"
         const val CONNECT_WAIT_MS = 25_000L
+        private const val TURN_WAIT_MS = 400L
+        private const val WATCH_MS = 1_000L
 
         fun start(context: Context, consent: Intent) {
             val i = Intent(context, MirrorService::class.java).putExtra(EXTRA_RESULT, consent)

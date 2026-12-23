@@ -3,6 +3,8 @@ package io.github.plasmabigscreensuite.couchloomcast.app
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
 import io.github.plasmabigscreensuite.couchloomcast.core.QuickShare
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
@@ -92,7 +94,17 @@ data class ImmichUi(
     val error: String? = null,
 )
 
-data class MirrorUi(val phase: Phase = Phase.IDLE, val message: String? = null, val mirrorId: String? = null) {
+data class MirrorUi(
+    val phase: Phase = Phase.IDLE,
+    val message: String? = null,
+    val mirrorId: String? = null,
+    /** What the running session's quality came to on this phone and TV. */
+    val quality: String? = null,
+    /** Someone is looking at the connection details: only then are they gathered. */
+    val detailsOpen: Boolean = false,
+    val details: List<MirrorDetails.Section> = emptyList(),
+    val tvStats: MirrorTvStats? = null,
+) {
     enum class Phase { IDLE, AWAITING_CONSENT, CONNECTING, LIVE, FAILED, STOPPED }
 }
 

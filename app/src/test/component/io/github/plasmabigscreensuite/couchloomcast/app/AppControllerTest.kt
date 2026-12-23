@@ -1,5 +1,11 @@
 package io.github.plasmabigscreensuite.couchloomcast.app
 
+import io.github.plasmabigscreensuite.couchloomcast.core.TvCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCreated
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
 import io.github.plasmabigscreensuite.couchloomcast.core.Detail
 import io.github.plasmabigscreensuite.couchloomcast.core.EventEnvelope
@@ -943,15 +949,66 @@ class AppControllerTest {
 
     @Test fun mirrorSession() = runTest {
         val h = h()
-        assertNull(h.c.mirrorStart())
+        assertNull(h.c.mirrorCreate(noHardware))
         h.online()
-        assertEquals("m-1", h.c.mirrorStart())
+        assertEquals("m-1", h.c.mirrorCreate(noHardware)!!.id)
         h.api.fail["mirrorStart"] = { IOException() }
-        assertNull(h.c.mirrorStart())
+        assertNull(h.c.mirrorCreate(noHardware))
         h.c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = "m-1")
         h.c.mirrorPhase(MirrorUi.Phase.STOPPED, "done")
         assertEquals(MirrorUi(MirrorUi.Phase.STOPPED, "done", "m-1"), h.ui.mirror)
         h.c.mirrorStopRemote("m-1"); runCurrent()
         assertTrue(h.api.called("mirrorStop m-1"))
+    }
+
+    private val noHardware = object : EncoderAbility {
+        override fun hardware(codec: String) = false
+        override fun keepsUp(codec: String, width: Int, height: Int, fps: Int) = false
+    }
+
+    @Test fun onlyATvThatKnowsMirrorOptionsIsToldThem() = runTest {
+        val h = h()
+        h.online()
+        h.c.setMirrorProfile(MirrorProfile.BALANCED); runCurrent()
+        // An older receiver, and one whose answer didn't come: the command id alone.
+        assertEquals(MirrorProfile.BALANCED, h.c.mirrorCreate(noHardware, audio = true)!!.plan.profile)
+        h.api.fail["info"] = { IOException() }
+        assertFalse(h.c.mirrorCreate(noHardware, audio = true)!!.plan.audio)
+        assertEquals(listOf("mirrorStart", "mirrorStart"), h.api.calls.filter { it.startsWith("mirrorStart") })
+        h.api.fail.clear()
+        val info = h.api.onInfo()
+        fun tv(audio: Boolean) { h.api.onInfo = { info.copy(capabilities = TvCapabilities(MirrorCapabilities(audio = audio))) } }
+        // Sound needs the phone's wish, the TV's ability and the TV's word for this session.
+        tv(audio = false)
+        assertFalse(h.c.mirrorCreate(noHardware, audio = true)!!.plan.audio)
+        tv(audio = true)
+        assertFalse("the TV says no this time", h.c.mirrorCreate(noHardware, audio = true)!!.plan.audio)
+        h.api.onMirrorStart = { MirrorCreated("m-2", audio = true) }
+        assertTrue(h.c.mirrorCreate(noHardware, audio = true)!!.plan.audio)
+        assertFalse(h.c.mirrorCreate(noHardware)!!.plan.audio)
+        assertEquals(listOf("mirrorStart balanced false", "mirrorStart balanced true", "mirrorStart balanced true", "mirrorStart balanced false"),
+            h.api.calls.filter { it.startsWith("mirrorStart ") })
+    }
+
+    @Test fun theTvsMirrorNumbersAreNeverStale() = runTest {
+        val h = h()
+        h.c.mirrorTvStats(); runCurrent()  // no TV
+        h.online()
+        h.c.mirrorTvStats(); runCurrent()  // no mirror
+        assertFalse(h.api.called("mirrorStats"))
+        h.c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = "m-1", quality = "Balanced")
+        h.c.showMirrorDetails(true)
+        h.api.onMirrorStats = { MirrorTvStats(connection = "connected") }
+        h.c.mirrorTvStats(); runCurrent()
+        assertEquals("connected", h.ui.mirror.tvStats!!.connection)
+        // An older receiver has no such route; a lost answer leaves nothing either.
+        h.api.onMirrorStats = { throw apiError("not_found", 404) }
+        h.c.mirrorTvStats(); runCurrent()
+        assertNull(h.ui.mirror.tvStats)
+        // Closed while the answer was on its way.
+        h.api.onMirrorStats = { h.c.showMirrorDetails(false); MirrorTvStats(connection = "connected") }
+        h.c.mirrorTvStats(); runCurrent()
+        assertNull(h.ui.mirror.tvStats)
+        assertEquals("Balanced", h.ui.mirror.quality)
     }
 }

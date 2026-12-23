@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.content.edit
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import java.security.KeyStore
 import java.util.Base64
@@ -119,6 +120,8 @@ class Settings(private val prefs: SharedPreferences) {
         val quickShare: Boolean = true,
         /** The TV shares go to when several are paired; null: ask each time. */
         val shareTvId: String? = null,
+        /** The mirroring quality ([MirrorProfile.id]). */
+        val mirrorProfile: String = MirrorProfile.AUTO.id,
     )
 
     private val state = MutableStateFlow(read())
@@ -131,6 +134,7 @@ class Settings(private val prefs: SharedPreferences) {
         privateSession = prefs.getBoolean("private_session", false),
         quickShare = prefs.getBoolean("quick_share", true),
         shareTvId = prefs.getString("share_tv_id", null),
+        mirrorProfile = MirrorProfile.of(prefs.getString("mirror_profile", null)).id,
     )
 
     fun set(key: String, value: Boolean) {

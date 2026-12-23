@@ -4,8 +4,13 @@ import io.github.plasmabigscreensuite.couchloomcast.core.ActionLabels
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandIds
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandReconciler
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.core.Folded
 import io.github.plasmabigscreensuite.couchloomcast.core.LookupOutcome
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PROTOCOL_VERSION
 import io.github.plasmabigscreensuite.couchloomcast.core.BoundCode
@@ -29,6 +34,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
+import io.github.plasmabigscreensuite.couchloomcast.net.MirrorOptions
 import io.github.plasmabigscreensuite.couchloomcast.net.PinMismatchException
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
 import io.github.plasmabigscreensuite.couchloomcast.net.staleRevision
@@ -749,12 +755,45 @@ class AppController(
 
     // ---- mirror --------------------------------------------------------------------------------------------
 
-    fun mirrorPhase(phase: MirrorUi.Phase, message: String? = null, mirrorId: String? = null) =
-        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId)) }
+    fun mirrorPhase(phase: MirrorUi.Phase, message: String? = null, mirrorId: String? = null, quality: String? = null) =
+        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId, quality, it.mirror.detailsOpen)) }
 
-    suspend fun mirrorStart(): String? {
+    fun setMirrorProfile(profile: MirrorProfile) = settings.setString("mirror_profile", profile.id)
+
+    /** One mirror session: its id on the TV and what it uses. */
+    data class MirrorSession(val id: String, val plan: MirrorPlan)
+
+    /**
+     * Asks the TV for a mirror session with the chosen quality; [audio] asks it to play the phone's
+     * sound too. Null: it refused. The TV is asked first what it can do: a receiver from before
+     * `capabilities.mirror` refuses a request that says more than the command id.
+     */
+    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false): MirrorSession? {
         val a = api ?: return null
-        return runCatching { a.mirrorStart(CommandIds.new()).mirrorId }.getOrNull()
+        val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
+        return runCatching {
+            val tv = runCatching { a.info().capabilities.mirror }.getOrNull()
+            val withAudio = audio && tv?.audio == true
+            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
+            MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
+        }.getOrNull()
+    }
+
+    /** The connection details are on screen or not. */
+    fun showMirrorDetails(open: Boolean) = _ui.update { it.copy(mirror = it.mirror.copy(detailsOpen = open, details = emptyList(), tvStats = null)) }
+
+    /** The phone's own numbers, with the TV's latest next to them. */
+    fun mirrorMeasured(connection: String?, now: MirrorSample, previous: MirrorSample?) =
+        _ui.update { it.copy(mirror = it.mirror.copy(details = MirrorDetails.sections(connection, now, previous, it.mirror.tvStats))) }
+
+    /** The TV's numbers. An older receiver has none, and a failed read leaves none: old ones would pass for new. */
+    fun mirrorTvStats() {
+        val a = api ?: return
+        val id = _ui.value.mirror.mirrorId ?: return
+        scope.launch {
+            val stats = runCatching { a.mirrorStats(id) }.getOrNull()
+            _ui.update { if (it.mirror.detailsOpen) it.copy(mirror = it.mirror.copy(tvStats = stats)) else it }
+        }
     }
 
     fun mirrorStopRemote(id: String) = apiCall { it.mirrorStop(id) }

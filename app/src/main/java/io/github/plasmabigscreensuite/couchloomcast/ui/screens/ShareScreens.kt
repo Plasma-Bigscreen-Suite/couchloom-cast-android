@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -185,8 +186,8 @@ fun ShareTvScreen(tvs: List<TvChoice>, askEachTime: Boolean, onPick: (String?) -
 }
 
 @Composable
-private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) =
-    PanelRow(title, subtitle, Icons.Outlined.Tv, titleColor = if (selected) Cc.Mint else Cc.Text, iconTint = if (selected) Cc.Mint else Cc.Secondary,
+internal fun ChoiceRow(title: String, subtitle: String, selected: Boolean, icon: ImageVector = Icons.Outlined.Tv, onClick: () -> Unit) =
+    PanelRow(title, subtitle, icon, titleColor = if (selected) Cc.Mint else Cc.Text, iconTint = if (selected) Cc.Mint else Cc.Secondary,
         onClick = onClick, chevron = false,
         trailing = { Icon(if (selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, if (selected) "Selected" else null,
             tint = if (selected) Cc.Mint else Cc.Secondary) })

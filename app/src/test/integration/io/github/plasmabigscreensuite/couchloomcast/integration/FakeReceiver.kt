@@ -83,6 +83,15 @@ class FakeReceiver : AutoCloseable {
     /** The status a started command (not queued, not asked) reports: `playing`, or `opening` while the player loads. */
     @Volatile var startStatus = "playing"
 
+    /**
+     * What `/api/v1/info` says about mirroring. Null is the released receiver (0.4.1): it says
+     * nothing, has no stats route and refuses a mirror request with keys it doesn't know.
+     */
+    @Volatile var mirrorCapabilities: JsonObject? = null
+
+    /** The bodies of the mirror requests, refused ones too. */
+    val mirrorRequests = CopyOnWriteArrayList<JsonObject>()
+
     /** A phone paired earlier, with [token]. */
     @Synchronized fun trust(token: String) { tokens += token }
 
@@ -134,7 +143,8 @@ class FakeReceiver : AutoCloseable {
         // Signed-out routes.
         when {
             path == "/api/v1/info" -> return ok(JsonObject(fixture("info.json").jsonObject + mapOf(
-                "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available"))))
+                "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available")) +
+                (mirrorCapabilities?.let { mapOf("capabilities" to buildJsonObject { put("mirror", it) }) } ?: emptyMap())))
             path == "/api/v1/pair/start" -> return ok(buildJsonObject {
                 put("pairing_id", "p-1"); put("confirm_code", "7KQ4-MXD2"); put("expires_at", "2099-01-01T00:00:00Z")
             })
@@ -182,8 +192,21 @@ class FakeReceiver : AutoCloseable {
             ok(buildJsonObject { put("transfer_id", "t-1"); put("chunk", 65536) })
         }
         path == "/api/v1/transfers/t-1" && r.method == "PUT" -> put(r)
-        path == "/api/v1/mirror" -> ok(buildJsonObject { put("mirror_id", "m-1") })
+        path == "/api/v1/mirror" -> mirror(body!!)
+        path == "/api/v1/mirror/m-1/stats" && mirrorCapabilities != null -> ok(buildJsonObject {
+            put("connection", "connected"); put("since", 3.5)
+            put("video", buildJsonObject { put("codec", "H264"); put("presented_fps", 29.8); put("jitter", JsonNull) })
+        })
         else -> error(404, "not_found", "Unknown route.")
+    }
+
+    private fun mirror(b: JsonObject): MockResponse {
+        mirrorRequests += b
+        val known = if (mirrorCapabilities == null) setOf("command_id") else setOf("command_id", "profile", "audio")
+        val unknown = b.keys - known
+        if (unknown.isNotEmpty()) return error(400, "invalid_request", "unknown keys: ${unknown.joinToString()}")
+        val audio = b["audio"]?.jsonPrimitive?.content == "true"
+        return ok(buildJsonObject { put("mirror_id", "m-1"); if (mirrorCapabilities != null) put("audio", audio) })
     }
 
     private fun command(b: JsonObject): MockResponse {

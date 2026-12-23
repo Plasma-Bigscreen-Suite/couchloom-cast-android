@@ -8,6 +8,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumDetail
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
 import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCreated
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
 import io.github.plasmabigscreensuite.couchloomcast.core.PairPollResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartResponse
@@ -147,7 +148,11 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}) : Receiv
     override suspend fun transferDelete(id: String) { delete("/api/v1/transfers/${seg(id)}") }
 
     // Mirror
-    override suspend fun mirrorStart(commandId: String): MirrorCreated = post("/api/v1/mirror", json(buildJsonObject { put("command_id", commandId) })).to()
+    override suspend fun mirrorStart(commandId: String, options: MirrorOptions?): MirrorCreated = post("/api/v1/mirror", json(buildJsonObject {
+        put("command_id", commandId)
+        if (options != null) { put("profile", options.profile); put("audio", options.audio) }
+    })).to()
+    override suspend fun mirrorStats(id: String): MirrorTvStats = get("/api/v1/mirror/${seg(id)}/stats").to()
     override suspend fun mirrorStop(id: String) { delete("/api/v1/mirror/${seg(id)}") }
 
     // History

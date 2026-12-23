@@ -1,6 +1,7 @@
 package io.github.plasmabigscreensuite.couchloomcast.ui
 
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -482,6 +483,19 @@ class AppNavCastTest {
 
     // ---- mirror, history, TVs, help ----------------------------------------------------------------------
 
+    @Test fun mirrorQualityIsChosenAndRemembered() {
+        h.launch(host)
+        h.go(Routes.MIRROR)
+        rule.onNodeWithText("Automatic").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals(Routes.MIRROR_QUALITY, h.route)
+        rule.onNodeWithText("Balanced").performClick(); rule.waitForIdle()
+        assertEquals("balanced", h.ui.settings.mirrorProfile)
+        assertEquals(Routes.MIRROR, h.route)
+        rule.onNodeWithText("Balanced").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithContentDescription("Back").performClick(); rule.waitForIdle()
+        assertEquals(Routes.MIRROR, h.route)
+    }
+
     @Test fun mirrorAsksAndroidForConsentAndStops() {
         h.launch(host)
         h.go(Routes.MIRROR)
@@ -494,6 +508,11 @@ class AppNavCastTest {
         rule.onNodeWithText("Mirroring to Living Room TV").assertIsDisplayed()
         rule.onNodeWithText("Stop mirroring").performClick()
         assertTrue("stopMirror" in host.calls)
+        // The details are gathered while their panel is open and the screen is up.
+        rule.onNodeWithText("Connection details").performScrollTo().performClick(); rule.waitForIdle()
+        assertTrue(h.ui.mirror.detailsOpen)
+        rule.onNodeWithText("Connection details").performClick(); rule.waitForIdle()
+        assertFalse(h.ui.mirror.detailsOpen)
         h.c.mirrorPhase(MirrorUi.Phase.FAILED, "The TV ended mirroring."); rule.waitForIdle()
         rule.onNodeWithText("The TV ended mirroring.").assertIsDisplayed()
         rule.onNodeWithText("Try again").assertIsDisplayed()

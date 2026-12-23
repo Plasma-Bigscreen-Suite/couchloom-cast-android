@@ -7,6 +7,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumDetail
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
 import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCreated
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
 import io.github.plasmabigscreensuite.couchloomcast.core.PairPollResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartResponse
@@ -16,6 +17,9 @@ import io.github.plasmabigscreensuite.couchloomcast.core.TransferCreated
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+
+/** What the phone tells a TV about a mirror it starts. */
+data class MirrorOptions(val profile: String, val audio: Boolean)
 
 /**
  * What the app asks of one TV (`/api/v1` and the events socket, CONTRACT §10). [CastApi] speaks it
@@ -64,7 +68,10 @@ interface ReceiverApi {
     suspend fun transferDelete(id: String)
 
     // Mirror
-    suspend fun mirrorStart(commandId: String): MirrorCreated
+    /** [options] only for a receiver with `capabilities.mirror`: older ones refuse a body they don't know. */
+    suspend fun mirrorStart(commandId: String, options: MirrorOptions? = null): MirrorCreated
+    /** The TV's side of a running mirror; a receiver without it answers `not_found`. */
+    suspend fun mirrorStats(id: String): MirrorTvStats
     suspend fun mirrorStop(id: String)
 
     // History

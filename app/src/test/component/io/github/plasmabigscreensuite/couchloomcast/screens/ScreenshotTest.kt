@@ -2,9 +2,12 @@ package io.github.plasmabigscreensuite.couchloomcast.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
@@ -14,6 +17,9 @@ import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichSelection
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.PlayerOption
 import io.github.plasmabigscreensuite.couchloomcast.core.Positions
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
@@ -236,6 +242,14 @@ class ScreenshotTest {
             PreviewScreen(PreviewModel("Living Room TV", r.candidates[0], "Stremio TV", startTimeOn = true, interrupt = "play_now",
                 loading = false, problem = r.problem!!.message, offline = false, sending = false, choices = r.candidates))
         }
+    }
+
+    @Test fun p28MirrorQuality() = shot("P28-mirroring-quality") { MirrorQualityScreen(MirrorProfile.AUTO) }
+
+    @Test fun p29MirrorDetails() = shot("P29-mirroring-details") {
+        val phone = MirrorSample(10.0, "H264", "c2.exynos.h264.encoder", 576, 1280, 576, 1280, 300, 298, 2_500_000, 3, 0.0, 0.004, 0.012, 9, "none")
+        val now = phone.copy(at = 11.0, captured = 330, encoded = 328, bytes = 2_900_000)
+        Column(Modifier.padding(20.dp)) { MirrorDetailsPanel(true, MirrorDetails.sections("CONNECTED", now, phone, null).take(1)) {} }
     }
 
     @Test fun p27ShareTv() = shot("P27-default-share-tv") {

@@ -10,7 +10,9 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.plasmabigscreensuite.couchloomcast.app.AppController
+import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.PhoneEncoders
 import io.github.plasmabigscreensuite.couchloomcast.mirror.WebRtcMirrorTransport
 import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
@@ -77,6 +79,7 @@ open class CouchloomApplication : Application() {
     // local fake receiver there.
     protected open fun newSealer(): TokenSealer = KeystoreSealer()
     protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi = CastApi(endpoint, onPinSeen)
+    open val encoders: EncoderAbility by lazy { PhoneEncoders() }
     open fun newMirrorTransport(context: Context): MirrorTransport = WebRtcMirrorTransport(context)
 
     fun deviceName(): String =

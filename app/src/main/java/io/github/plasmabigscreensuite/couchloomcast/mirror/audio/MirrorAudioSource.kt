@@ -1,0 +1,33 @@
+package io.github.plasmabigscreensuite.couchloomcast.mirror.audio
+
+import android.media.projection.MediaProjection
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.audio.AudioDeviceModule
+
+/** Device playback audio for one mirror session. Never the microphone. */
+interface MirrorAudioSource {
+    /** Whether this phone can capture what it plays now, or why not. */
+    fun availability(): AudioAvailability
+
+    /** Called by the transport once the shared [MediaProjection] exists; false means video-only. */
+    fun start(projection: MediaProjection): Boolean
+
+    /** Stops or resumes sending the sound within the session, without a new offer. */
+    fun setEnabled(enabled: Boolean)
+
+    /** Ends the capture and releases everything it holds. */
+    fun stop()
+}
+
+/**
+ * [MirrorAudioSource] plus what the transport needs to put it in its peer connection. In order:
+ * [deviceModule] goes to the factory's builder, [start] once the projection exists, [attach] (only
+ * when [start] said yes) before the offer, [stop] first when the session ends and [dispose] after
+ * the peer connection is closed.
+ */
+interface MirrorAudioSender : MirrorAudioSource {
+    fun deviceModule(): AudioDeviceModule
+    fun attach(factory: PeerConnectionFactory, peer: PeerConnection, streamId: String)
+    fun dispose()
+}
