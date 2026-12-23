@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.ScreenShare
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartDisplay
@@ -106,6 +107,9 @@ fun MoreScreen(
     onSetup: () -> Unit = {},
     onSystemSettings: () -> Unit = {},
     onDest: (Dest) -> Unit = {},
+    /** The installed version and update state; null hides the App updates row. */
+    updateSummary: String? = null,
+    onUpdates: () -> Unit = {},
 ) {
     ScreenScaffold(header = {
         TitleBar("More", nav = null) { IconAction(Icons.Outlined.Settings, "App permissions in Android settings", onSystemSettings) }
@@ -129,9 +133,15 @@ fun MoreScreen(
             ToggleRow("Nearby discovery", "Find TVs on this network", Icons.Outlined.Sensors, nearbyDiscovery, onNearby)
         }
         Spacer(Modifier.height(26.dp))
-        SectionHeader("Help", color = Cc.Secondary)
+        SectionHeader(if (updateSummary != null) "Help & updates" else "Help", color = Cc.Secondary)
         Spacer(Modifier.height(8.dp))
-        Panel { PanelRow("Phone setup & shortcuts", null, Icons.AutoMirrored.Outlined.MenuBook, onClick = onSetup) }
+        Panel {
+            PanelRow("Phone setup & shortcuts", null, Icons.AutoMirrored.Outlined.MenuBook, onClick = onSetup)
+            if (updateSummary != null) {
+                PanelDivider()
+                PanelRow("App updates", updateSummary, Icons.Outlined.SystemUpdate, onClick = onUpdates)
+            }
+        }
         Spacer(Modifier.height(16.dp))
     }
 }

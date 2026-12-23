@@ -94,11 +94,13 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         val start = routeFor(intent)
         if (savedInstanceState == null) handleIntent(intent)
         lifecycleScope.launch { controller.ui.collect { Shortcuts.publishPreferred(this@MainActivity, it.tvs) } }
+        // Read once, outside composition: a shortcut opens its screen only when a TV is paired.
+        val startRoute = start?.takeIf { controller.ui.value.tvs.isNotEmpty() }
         setContent {
             CouchloomTheme {
                 CompositionLocalProvider(LocalArtworkLoader provides app.artworkLoader) {
-                    CouchloomNav(controller, this, startRoute = start?.takeIf { controller.ui.value.tvs.isNotEmpty() },
-                        incoming = incoming, onIncomingHandled = { incoming = null })
+                    CouchloomNav(controller, this, startRoute = startRoute,
+                        incoming = incoming, onIncomingHandled = { incoming = null }, updates = app.updater)
                 }
             }
         }

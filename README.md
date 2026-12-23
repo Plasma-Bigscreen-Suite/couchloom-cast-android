@@ -7,7 +7,7 @@ The phone sender for Couchloom Cast. It pairs with a Couchloom Cast TV on the sa
 - manage the shared queue
 - mirror the screen
 
-It works on GrapheneOS and other Android builds without Google Play services. There is no account, no cloud relay, no Firebase, no Google Cast SDK and no listener that runs in the background.
+It works on GrapheneOS and other Android builds without Google Play services. There is no account, no cloud relay, no Firebase, no Google Cast SDK and no listener that runs in the background. The only background work is a once-a-day check for app updates, which you can turn off ([Updates](#updates)).
 
 - Application id: `io.github.plasmabigscreensuite.couchloomcast`
 - minSdk 26, targetSdk 37
@@ -40,6 +40,38 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 On GrapheneOS, install it like any other app. Play services are neither needed nor used.
 
+To use the released app instead, download `couchloom-cast-X.Y.Z.apk` from the [releases](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android/releases) and open it on the phone, or `adb install` it. A debug build and a release build are signed with different keys: uninstall one before installing the other.
+
+## Updates
+
+A release build keeps itself up to date from this repository's GitHub releases.
+
+- **When**: about once a day, overnight (first at 03:00, then every 24 hours), only while the phone is idle and the battery isn't low, and by default only on Wi-Fi. Android's job scheduler picks the exact time; the app sets no alarms. **More → App updates → Check for updates** (or **Update now** once a newer version was found) does it at once.
+- **What is checked**: the newest release (`releases/latest` of this repository), over HTTPS, without a token. The app never installs an older or the same version (it compares the versionCode from the tag), never an `-unsigned` APK, and only an APK whose SHA-256 matches the release's `SHA256SUMS` and that Android reads as this app, signed with the same certificate as the app you have. Anything else is refused with a message on the App updates screen.
+- **Never in the middle of something**: an update replaces the running app, so it waits while you mirror the screen or send a file, and an automatic update also waits while the app is open or its media controls are showing.
+- **Silent or not**: Android asks you to confirm an update the first time, because the app you installed by hand did not come from this app. Android 12 and later then install later updates silently, once Couchloom Cast is the app that installed it (the permission `UPDATE_PACKAGES_WITHOUT_USER_ACTION`). On older Android, and whenever Android wants a confirmation, you get a notification (or, after **Update now**, the system's confirm screen right away).
+- **One-time step**: the first update needs **Install unknown apps** allowed for Couchloom Cast. The App updates screen shows **Allow installs from this app**, which opens that Android setting (Settings → Apps → Special app access → Install unknown apps → Couchloom Cast → Allow from this source). Without it nothing is installed.
+- **Turning it off**: More → App updates → **Automatic updates** off. Nothing runs in the background then; the button still checks when you tap it. **Only on Wi-Fi** off lets the daily check use mobile data.
+- **Privacy**: the requests go only to `api.github.com`, `github.com` and GitHub's release download hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`; any other redirect is stopped). They carry no account, no token, no cookie and no device or user identifier; the user agent is the same for every phone (`CouchloomCast-Android-Updater`). GitHub sees the phone's IP address like for any download, and allows 60 anonymous API requests an hour per address; when that is used up the app waits for the next day. The downloaded APK is kept in the app's private storage only until Android has it, and deleted after every attempt.
+- **Debug builds** never update themselves; their App updates screen says so.
+
+### Verify a download
+
+Every release is signed with the same key. Before installing an APK you downloaded yourself, check it:
+
+```sh
+sha256sum -c SHA256SUMS            # in the folder with the APK and SHA256SUMS
+apksigner verify --print-certs couchloom-cast-X.Y.Z.apk
+```
+
+The signer's certificate SHA-256 digest must be:
+
+```
+7f1cddf2e14e4abf900f72d1e5251d67c1a1511256930cad35cc810827147ff9
+```
+
+(CN=Couchloom Cast, RSA 4096; read from the v0.1.1 release with `apksigner verify --print-certs`. CI prints it in the job summary of every release build.) v0.1.0 was published unsigned and cannot be updated to; install v0.1.1 or later by hand once.
+
 ## Release signing
 
 No signing key is committed and none ever should be. Release builds are signed with the owner's own keystore. Locally, pass it through Gradle properties, kept in `~/.gradle/gradle.properties` or on the command line, never in this repository:
@@ -56,7 +88,7 @@ couchloom.release.keyPassword=…
 apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 ```
 
-The same settings can come from the environment variables `SIGNING_STORE_FILE`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`, which is how CI's release build passes them. With neither, the release build is left unsigned (`app-release-unsigned.apk`).
+The same settings can come from the environment variables `SIGNING_STORE_FILE`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`, which is how CI's release build passes them. With neither, the release build is left unsigned (`app-release-unsigned.apk`). A keystore without the other three settings, or the other settings without a keystore, fails the build instead of quietly producing an unsigned APK. Release APKs carry APK Signature Scheme v2 and v3 signatures (v3 allows rotating the key later); no v1 JAR signature, which Android 7 and later don't need.
 
 The version comes from `VERSION_NAME` and `VERSION_CODE` in the environment; a local build is `0.0.0-dev` with version code 1.
 
@@ -69,7 +101,9 @@ zipalign -p -f 4 couchloom-cast-X.Y.Z-unsigned.apk aligned.apk
 apksigner sign --ks /path/to/your-release.jks --out couchloom-cast-X.Y.Z.apk aligned.apk
 ```
 
-Setting only some of the four secrets fails the release build. Keep using the same key: Android refuses an update signed with another one.
+Setting only some of the four secrets fails the release build. Keep using the same key: Android refuses an update signed with another one, and so does the in-app updater.
+
+After the build, CI runs `apksigner verify --print-certs` on the APK. A signed build fails unless the APK verifies with a v2 or v3 signature, from exactly one certificate, that is not an Android debug certificate; an unsigned build fails if its APK is named like a signed one or carries a signature. The certificate's SHA-256 goes into the job summary ([Verify a download](#verify-a-download)). Pull requests build the release APK the same way but publish nothing; pull requests from forks and from Dependabot get no secrets and build it unsigned.
 
 ## Tests
 
@@ -81,8 +115,8 @@ Setting only some of the four secrets fails the release build. Keep using the sa
 The tests run on the JVM in three levels, each in its own directory under `app/src/test/`:
 
 - **unit**: pure Kotlin. Link and start-time parsing (`t=734`, `start=`, `12m14s`), share intent validation, the pairing QR, code entry and pairing state machine, SPKI pin checks, command reconciliation after a lost connection, queue conflicts, and the snapshot and event reducer.
-- **component**: one part with its framework, under Robolectric or with real local sockets. Every screen and the navigation, the app controller, the pinned client and events socket against a local TLS server, the Activity's shares, pickers and permissions, discovery, the Keystore token sealer, the media session, mirroring, QR scanning and file transfer.
-- **integration**: the network stack and the app controller against a receiver on loopback that speaks the contract's JSON over real TLS and WebSocket: pair, cast, reconnect and reconcile, queue conflict, file transfer, mirror signalling and revocation.
+- **component**: one part with its framework, under Robolectric or with real local sockets. Every screen and the navigation, the app controller, the pinned client and events socket against a local TLS server, the Activity's shares, pickers and permissions, discovery, the Keystore token sealer, the media session, mirroring, QR scanning, file transfer, and the updater (its flow with faked platform edges, the release client against a local server, PackageManager signing info, PackageInstaller sessions, notifications and the WorkManager job).
+- **integration**: the network stack and the app controller against a receiver on loopback that speaks the contract's JSON over real TLS and WebSocket: pair, cast, reconnect and reconcile, queue conflict, file transfer, mirror signalling and revocation; and the updater against a local stand-in for GitHub's release API and downloads.
 
 CI gates the combined line coverage of the three at 100%. `docs/COVERAGE.md` describes the levels and lists the few files left out (code that needs a real camera or libwebrtc) with the reason for each.
 
@@ -121,7 +155,9 @@ Robolectric downloads its Android runtime jars (API 29, 33 and 34) the first tim
 | `CAMERA` | Scan the pairing QR code on the TV. It is decoded on the phone with ZXing; no image leaves the phone. Optional: you can type the code instead. |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Show TV playback controls on the lock screen and in the notification shade while something you cast is playing. It stops when playback ends, when you turn off *Media controls*, or after the app has been idle. |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Screen mirroring. Android asks for consent every time, and a notification with **Stop** stays up while mirroring. |
-| `POST_NOTIFICATIONS` | Those two notifications. Asked for on Android 13 and later right before mirroring starts. If it is denied, the media-controls notification does not appear, but the app keeps working. |
+| `POST_NOTIFICATIONS` | Those two notifications, and the update notifications (an update waits for your confirmation, or for installs from this app to be allowed). Asked for on Android 13 and later right before mirroring starts. If it is denied, those notifications do not appear, but the app keeps working; App updates shows the same state. |
+| `REQUEST_INSTALL_PACKAGES` | Install a verified update from this app's GitHub releases ([Updates](#updates)). Android also needs you to allow **Install unknown apps** for Couchloom Cast once. |
+| `UPDATE_PACKAGES_WITHOUT_USER_ACTION` | Android 12 and later: install those updates without asking each time, once Couchloom Cast installed itself. |
 
 The app does not request location, contacts, storage or accessibility access. Photos and files come through the system photo picker or document picker, which grants access only to the items you choose.
 
@@ -163,11 +199,19 @@ sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast chec
 | `app/src/main/java/…/mirror` | MediaProjection plus WebRTC screen mirroring. |
 | `app/src/main/java/…/transfer` | Chunked local file transfer. |
 | `app/src/main/java/…/qr` | CameraX and ZXing QR scanning. |
+| `app/src/main/java/…/update` | Self-update: GitHub release check, checksum and signer verification, PackageInstaller session, daily WorkManager job. |
 | `docs/COVERAGE.md` | Test levels, the coverage gate and its exclusions. |
 | `docs/DEVICE-CHECKS.md` | Behaviour that only a real phone can confirm, with the manual check for each. |
 | `docs/screens/` | Recorded phone screens (`-Proborazzi.test.record=true`) and `compare/` sheets against the references. |
 | `docs/SCREENS.md` | Screen ID → composable, fixture and test, and the remaining differences. |
 | `tools/compare_screens.py` | Builds the side-by-side comparison sheets. |
 | `tools/refresh-contract.sh` | Refreshes `contract/` from a couchloom-cast checkout. |
+| `tools/check_codeql_fingerprints.py` | CI check that workflow edits don't bring back dismissed CodeQL alerts ([CI notes](#ci-notes)). |
 | `contract/` | The stamped copy of the contract fixtures the tests decode. |
 | `design/` | Sample pictures the screens render (`Artwork/`) and the design references (`Phone/`). |
+
+## CI notes
+
+CI uses the owner's shared workflows at `shreyasajj/ci/...@latest` on purpose. CodeQL reports each of those references as `actions/unpinned-tag`; those alerts are dismissed as "won't fix". GitHub recognises a dismissed alert by a hash of the first 100 non-blank characters from its `uses:` line on, so editing that line or the lines right after it brings the alert back as a new one (and the CodeQL fix PRs workflow opens a new issue for it). CI's lint job runs `tools/check_codeql_fingerprints.py`, which fails such an edit and names the line; the known hashes are in `.github/codeql-dismissed-fingerprints.txt`.
+
+CodeQL analyses only the workflows for now: CodeQL 2.27.7 supports Kotlin up to 2.4.2x, and the app uses Kotlin 2.5.0 (`.github/workflows/codeql.yml`).

@@ -51,6 +51,8 @@ object RemoteSessionPolicy {
         return np.capabilities.isNotEmpty()
     }
 
+    // Player.Commands.Builder is still marked unstable in Media3; the commands it builds are stable.
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun commands(np: NowPlaying): Player.Commands {
         val b = Player.Commands.Builder()
             .addAll(Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_METADATA, Player.COMMAND_GET_TIMELINE)
