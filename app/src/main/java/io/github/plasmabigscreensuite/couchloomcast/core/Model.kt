@@ -57,6 +57,8 @@ data class Detail(
     val code: String = "",
     val message: String = "",
     val player: String? = null,
+    /** The name of [player], for one that was not among the preview's; null from an older receiver. */
+    val playerName: String? = null,
     val phase: String? = null,
     val shown: String? = null,
     val partial: Partial? = null,

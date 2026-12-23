@@ -33,7 +33,7 @@ data class OutgoingCommand(
 
     val commandId: String get() = body.commandId
     /** The app the TV uses for this, by name. One the TV reports but never named isn't called by the asked one's name. */
-    val playerName: String get() = players[result?.detail?.player ?: body.player] ?: "the TV app"
+    val playerName: String get() = players[result?.detail?.player ?: body.player] ?: result?.detail?.playerName?.ifBlank { null } ?: "the TV app"
 }
 
 object CommandIds {

@@ -97,6 +97,10 @@ class CommandReconcilerTest {
         assertEquals("Stremio TV", c.playerName)
         assertEquals("Web browser", c.copy(result = CommandResult("c-1", Status.OPENING, detail = Detail(player = "browser"))).playerName)
         assertEquals("not the one that was asked for", "the TV app", c.copy(result = CommandResult("c-1", Status.OPENING, detail = Detail(player = "new-app"))).playerName)
+        fun reported(player: String?, name: String?) = c.copy(result = CommandResult("c-1", Status.OPENING, detail = Detail(player = player, playerName = name))).playerName
+        assertEquals("the TV names it", "New App", reported("new-app", "New App"))
+        assertEquals("Web browser", reported("browser", "Browser"))
+        assertEquals("the TV app", reported("new-app", " "))
         assertEquals("the TV app", confirmed.playerName)
     }
 
