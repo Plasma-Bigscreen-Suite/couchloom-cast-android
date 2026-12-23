@@ -68,7 +68,7 @@ class MirrorEncoderTest {
         inner.callback!!.onEncodedFrame(image(1_000, key = false, qp = 11), VideoEncoder.CodecSpecificInfo())
         assertSame(key, out.first())
         assertEquals(2, out.size)
-        assertEquals("new=0 again=0 left_out=0 offered=2 refused=1 out=2 keys=1 out_kbit=408 largest_kbit=400 qp=11..20 target_kbps=?", meter.take())
+        assertEquals("new=0 again=0 left_out=0 offered=2 refused=1 out=2 keys=1 out_kbit=408 largest_kbit=400 qp=11..20 target_kbps=? told_kbps=0..0 saved_kbit=0", meter.take())
         assertEquals(listOf("init 570x1280"), inner.calls)
     }
 
@@ -80,6 +80,42 @@ class MirrorEncoderTest {
         encoder.setRates(rates(900_000, 1.0))
         assertEquals("rates 900000 30.0", inner.calls.last())
         assertTrue(meter.take().endsWith("target_kbps=900 measured_fps=1 told_fps=30"))
+    }
+
+    @Test fun aStillScreenLowersTheEncodersBitrateAndMotionBringsItBack() {
+        encoder.initEncode(VideoEncoder.Settings(1, 570, 1280, 8000, 30, 1, true, VideoEncoder.Capabilities(false))) { _, _ -> }
+        encoder.setRates(rates(8_000_000, 30.0))
+        val frame = VideoFrame(JavaI420Buffer.wrap(2, 2, ByteBuffer.allocateDirect(4), 2, ByteBuffer.allocateDirect(1), 1, ByteBuffer.allocateDirect(1), 1, null), 0, 1)
+        fun picture(bytes: Int) {
+            encoder.encode(frame, VideoEncoder.EncodeInfo(arrayOf(EncodedImage.FrameType.VideoFrameDelta)))
+            inner.callback!!.onEncodedFrame(image(bytes, key = false, qp = 11), VideoEncoder.CodecSpecificInfo())
+        }
+        repeat(60) { picture(5_000) }
+        val still = inner.calls.last().split(' ')
+        assertTrue(still.toString(), still[1].toInt() < 2_000_000)
+        assertEquals("30.0", still[2])
+        // WebRTC repeats its target every second: the still screen's bitrate stays.
+        encoder.setRates(rates(8_000_000, 4.0))
+        assertTrue(inner.calls.last().split(' ')[1].toInt() < 2_000_000)
+        repeat(2) { picture(70_000) }
+        encoder.encode(frame, VideoEncoder.EncodeInfo(arrayOf(EncodedImage.FrameType.VideoFrameDelta)))
+        assertEquals("rates 8000000 30.0", inner.calls.last())
+        // The same bitrate is not told again for each picture.
+        val told = inner.calls.size
+        repeat(5) { picture(70_000) }
+        assertEquals(told, inner.calls.size)
+    }
+
+    @Test fun aNewPictureSizeStartsWithTheFullBitrate() {
+        val settings = VideoEncoder.Settings(1, 570, 1280, 8000, 30, 1, true, VideoEncoder.Capabilities(false))
+        val frame = VideoFrame(JavaI420Buffer.wrap(2, 2, ByteBuffer.allocateDirect(4), 2, ByteBuffer.allocateDirect(1), 1, ByteBuffer.allocateDirect(1), 1, null), 0, 1)
+        val delta = VideoEncoder.EncodeInfo(arrayOf(EncodedImage.FrameType.VideoFrameDelta))
+        encoder.initEncode(settings) { _, _ -> }
+        encoder.setRates(rates(8_000_000, 30.0))
+        repeat(60) { encoder.encode(frame, delta); inner.callback!!.onEncodedFrame(image(5_000, key = false, qp = 11), VideoEncoder.CodecSpecificInfo()) }
+        encoder.initEncode(settings) { _, _ -> }
+        encoder.encode(frame, delta)
+        assertEquals("rates 8000000 30.0", inner.calls.last())
     }
 
     @Test fun theEncodersOwnAnswersAreGivenNotTheInterfacesDefaults() {
