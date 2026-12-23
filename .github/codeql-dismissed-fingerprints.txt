@@ -1,0 +1,11 @@
+# CodeQL primaryLocationLineHash of each `uses: ...@latest` line whose actions/unpinned-tag alert the
+# owner dismissed as "won't fix" (the shared CI is used at @latest on purpose). Checked by
+# tools/check_codeql_fingerprints.py in CI's lint job. One "<workflow> <hash>" per line.
+.github/workflows/automerge.yml 909c4a1853105cbb:1
+.github/workflows/codeql-fix-prs.yml 6130b01ed5f73d8a:1
+.github/workflows/ci.yml 7a6bac2566aee083:1
+.github/workflows/ci.yml 2fe7424f41a0d4ba:1
+.github/workflows/ci.yml c034eb9a3296d88d:1
+.github/workflows/ci.yml 2124145f53b7844c:1
+.github/workflows/ci.yml 219fc3a7b5b17bd:1
+.github/workflows/codeql.yml 72e97debf8df3419:1

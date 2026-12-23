@@ -31,6 +31,11 @@ Read `README.md` and `docs/SCREENS.md` first.
   New releases arrive only through Dependabot, after its 7-day cooldown.
 - Reporting stays read-only: report jobs read and comment, they never change the repository.
 - The required check is `report / CI passed`; keep the job id `report` in `ci.yml`.
+- The shared workflows stay at `shreyasajj/ci/...@latest`; their CodeQL `actions/unpinned-tag` alerts are
+  dismissed. Don't edit a `uses: ...@latest` line or the lines right after it: CodeQL would see a new
+  alert. `tools/check_codeql_fingerprints.py` (CI's lint job) fails such a change.
+- Release APKs are signed with the owner's key only in CI (`SIGNING_*` secrets) and checked with
+  `apksigner` there; the in-app updater installs only APKs signed with the installed app's key.
 - 100% combined line coverage, gated in CI (`gates: combined=100`). No coverage exclusions without
   a one-line reason next to them (`coverageExcludes` in `app/build.gradle.kts`) and a row in
   `docs/COVERAGE.md`; only code that cannot run off a device may be excluded.
