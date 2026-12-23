@@ -129,7 +129,7 @@ fun quickShareModel(q: QuickShareUi, cmd: OutgoingCommand?): QuickShareModel {
     val media = q.media
     val stage = cmd?.let(CastProgress::stage)
     fun m(state: QuickShareModel.State, heading: String, note: String? = null) =
-        QuickShareModel(state, tv, heading, note, media?.let(QuickShareText::title) ?: q.url, media?.source, media?.artwork)
+        QuickShareModel(state, tv, heading, note, media?.let(QuickShareText::title) ?: q.url, media?.let { QuickShareText.source(it, cmd?.playerName) }, media?.artwork)
     // What happened to the cast also ends a sheet that said Undo is not possible while it was still opening.
     val sent = q.phase == QuickShareUi.Phase.SENT || (q.phase == QuickShareUi.Phase.CANT_UNDO && stage == CastStage.FAILED)
     if (sent && cmd != null && stage != null) {

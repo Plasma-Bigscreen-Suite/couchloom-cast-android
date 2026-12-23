@@ -104,4 +104,29 @@ class QuickShareTest {
         val search = one.candidates.single().copy(media = Media("music_search", title = "Get Lucky"), players = listOf(PlayerOption("couchside", "Couchside", default = true)))
         assertEquals(Decision.Send("play_now", "couchside"), QuickShare.decide(one.copy(candidates = listOf(search)), device))
     }
+
+    private val searchFirst: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.next("resolve-music-search.json"))
+
+    @Test fun aSearchInFrontOfOtherMatchesIsSent() {
+        assertEquals(2, searchFirst.candidates.size)
+        assertEquals(Decision.Send("play_now", "couchside"), QuickShare.decide(searchFirst, device))
+        // In doubt, behind a match that would play, or with a problem, the person still chooses.
+        assertEquals(Decision.Review(Reason.AMBIGUOUS), QuickShare.decide(searchFirst.copy(ambiguous = true), device))
+        assertEquals(Decision.Review(Reason.CHOICES), QuickShare.decide(searchFirst.copy(candidates = searchFirst.candidates.reversed()), device))
+        assertEquals(Decision.Review(Reason.PROBLEM), QuickShare.decide(searchFirst.copy(problem = ProblemInfo("drm")), device))
+        assertEquals(Decision.Review(Reason.GUEST), QuickShare.decide(searchFirst, You(role = "guest", permissions = Permissions(interrupt = "play_now"))))
+    }
+
+    @Test fun aSearchIsNamedAsOne() {
+        val (search, track) = searchFirst.candidates.map { it.media }
+        assertEquals("June Vale Violet Hour", QuickShareText.title(search))
+        assertEquals("Search in Couchside  ·  Spotify", QuickShareText.source(search, "Couchside"))
+        assertEquals("Search", QuickShareText.source(search.copy(source = null), null))
+        assertEquals("Violet Hour", QuickShareText.title(track))
+        assertEquals("Apple Music", QuickShareText.source(track, "Couchside"))
+        // Without usable words the title stands in.
+        for (ref in listOf("{}", """{"query":" "}""", """{"query":null}""", """{"query":[]}""")) {
+            assertEquals(ref, "Violet Hour", QuickShareText.title(search.copy(ref = WireJson.decodeFromString(ref))))
+        }
+    }
 }

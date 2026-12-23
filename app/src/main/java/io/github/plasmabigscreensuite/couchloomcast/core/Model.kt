@@ -6,6 +6,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Wire types for the Couchloom Cast contract version 1 (couchloom-cast protocol/CONTRACT.md). Seconds everywhere, 0..1 volume, UTC ISO 8601.
@@ -32,7 +34,12 @@ data class Media(
     val artwork: String? = null,
     val duration: Double? = null,
     val live: Boolean = false,
-)
+) {
+    /** A search the TV opens in an app: nothing plays until a person picks a result there. */
+    val isSearch: Boolean get() = type == "music_search"
+    /** The title, or the words a search looks for. */
+    val label: String get() = (ref["query"] as? JsonPrimitive)?.contentOrNull?.takeIf { isSearch && it.isNotBlank() } ?: title
+}
 
 @Serializable
 data class PlayerRef(val id: String, val name: String)

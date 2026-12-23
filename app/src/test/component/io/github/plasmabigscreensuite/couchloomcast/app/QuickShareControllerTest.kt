@@ -94,6 +94,26 @@ class QuickShareControllerTest {
         assertTrue(h.api.calls.any { it.startsWith("resolve ") && netflix in it })
     }
 
+    @Test fun aSearchIsSentAtOnceAndTheOtherMatchesWaitBehindChange() = runTest {
+        val h = h()
+        h.api.onResolve = { WireJson.decodeFromJsonElement(Fixtures.next("resolve-music-search.json")) }
+        h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
+        h.share("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8")
+        assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
+        val cmd = h.ui.commands.single()
+        assertEquals(0, cmd.body.candidate)
+        assertEquals("couchside", cmd.body.player)
+        assertEquals("June Vale Violet Hour", cmd.title)
+        assertTrue(h.q.media!!.isSearch)
+        h.c.quickChange(); runCurrent()
+        assertTrue(h.q.opensPreview)
+        assertEquals(2, h.ui.preview!!.resolve!!.candidates.size)
+        h.c.chooseCandidate(1); h.c.send("play_now"); runCurrent()
+        assertEquals("Violet Hour", h.ui.commands.last().title)
+        assertEquals(1, h.ui.commands.last().body.candidate)
+        assertNotEquals("another intent", cmd.commandId, h.ui.commands.last().commandId)
+    }
+
     @Test fun anAlreadyOpenConnectionIsReused() = runTest {
         val h = h()
         h.c.acquire(); runCurrent()

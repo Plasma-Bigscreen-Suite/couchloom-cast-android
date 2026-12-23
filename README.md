@@ -98,7 +98,7 @@ In any app with a Share button (IMDb, Spotify, Netflix, YouTube, a browser), tap
 With **Quick share** on (*More → Sharing*, on by default), a link that needs no choice goes to the TV in that one tap. A small sheet opens over the app you shared from and follows the cast on the TV, for example *Opening in Stremio TV…* and then *Opened in Stremio TV.* It counts as done only when the TV says so: a cast the TV accepted can still fail, and then the sheet says why. The sheet closes by itself 8 s after the TV confirms; anything else stays until you close it. Meanwhile you can:
 
 - **Undo**: cancels the request if the TV hasn't opened it yet, or stops it on the TV if it is playing and the player can stop. If it is already open and can't be stopped, the sheet says so and offers the remote.
-- **Change**: cancels a request the TV is still holding and opens the full preview, where you can pick another player or action.
+- **Change**: cancels a request the TV is still holding and opens the full preview, where you can pick another player or action, or one of the matches the TV offers next to a search.
 
 If music plays but its app could not open, the sheet says so, and **Try opening it again** opens the app without playing anything twice. If the answer from the TV gets lost, the phone asks the TV what became of the cast; it never sends one again that may have arrived.
 
@@ -107,7 +107,7 @@ A link goes straight to the TV only when all of these are true. Otherwise nothin
 1. Quick share is on and the share holds exactly one link.
 2. The TV is known: the Direct Share TV you tapped, your only paired TV, or the **Default TV for sharing** (shown under *Sharing* when two or more TVs are paired; *Ask each time* opens the TV list instead). The TV must not need pairing again. If the TV you named is off or no longer paired, the cast never goes to another one.
 3. The TV answers within 6 s.
-4. The TV's resolver found exactly one title, without a problem and without asking to confirm a title match, and has a default player for it.
+4. The TV's resolver found exactly one title, without a problem and without asking to confirm a title match, and has a default player for it. A search that the TV puts first also counts: the TV shows it in Couchside and nothing plays until someone picks a result.
 5. Your device is allowed to start it: the first of the TV's offered actions that your interrupt level allows (*Play now* if allowed, else *Ask on TV*). Guests and devices the TV blocks always get the preview.
 
 When the TV reports a problem but offers candidates (for example several titles with the same name), the preview lists them as choices; picking one sends it.
@@ -129,7 +129,7 @@ The phone keeps the first link in the shared text, removes trailing punctuation,
 
 | Links from | On the TV |
 | --- | --- |
-| IMDb title pages (`imdb.com`, `m.imdb.com`) | The title's page in Stremio TV. IMDb person pages are refused with a message. |
+| IMDb title pages (`imdb.com`, `m.imdb.com`, `imdb.to`) | The title's page in Stremio TV. IMDb person pages are refused with a message. |
 | Netflix, Disney+, Prime Video, Amazon Video, Apple TV, Max, Hulu, JustWatch, Rotten Tomatoes | The title's page in Stremio TV. |
 | TMDB, Trakt, Letterboxd (and `boxd.it`) | The title in Stremio TV when the page names its IMDb id, else a title search offered as a choice. |
 | Spotify (links, `spotify.link`, `spotify:` URIs, tracks, albums, playlists, episodes, shows), Apple Music, Tidal, Deezer, YouTube Music | Played through Music Assistant and Couchside, when Music Assistant has that service. |

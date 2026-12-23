@@ -373,7 +373,7 @@ class AppController(
     private fun defaultPlayer(c: io.github.plasmabigscreensuite.couchloomcast.core.Candidate?) =
         c?.players?.let { p -> p.firstOrNull { it.default } ?: p.firstOrNull { it.problem == null } ?: p.firstOrNull() }?.id
 
-    /** The person picked one of the TV's choices (a problem came with candidates); the preview shows that one. */
+    /** The person picked one of the TV's choices (with its problem, or next to a search); the preview shows that one. */
     fun chooseCandidate(index: Int) = _ui.update { u ->
         val p = u.preview ?: return@update u
         val c = p.resolve?.candidates?.getOrNull(index) ?: return@update u
@@ -408,7 +408,7 @@ class AppController(
             player = p.player, startTime = if (p.startTimeOn) c.startTime else null,
             rememberPlayer = p.rememberPlayer, private = u.settings.privateSession,
         )
-        val cmd = OutgoingCommand(body, p.tvName, c.media.title, c.media.artwork, players = c.players.associate { it.id to it.name })
+        val cmd = OutgoingCommand(body, p.tvName, c.media.label, c.media.artwork, players = c.players.associate { it.id to it.name })
         _ui.update { it.copy(commands = it.commands.filter { x -> x.commandId != cmd.commandId } + cmd, preview = p.copy(sending = true)) }
         return cmd to a
     }
@@ -520,7 +520,7 @@ class AppController(
                 is QuickShare.Decision.Send -> {
                     _ui.update { it.copy(preview = p.copy(player = d.player)) }
                     val (cmd, a) = prepare(d.action) ?: return@launch quick { it.copy(phase = QuickShareUi.Phase.OFFLINE) }
-                    quick { it.copy(phase = QuickShareUi.Phase.SENDING, commandId = p.commandId, media = r.candidates.single().media) }
+                    quick { it.copy(phase = QuickShareUi.Phase.SENDING, commandId = p.commandId, media = r.candidates[p.candidate].media) }
                     deliverQuick(cmd, a)
                 }
             }

@@ -274,6 +274,21 @@ class AppNavCastTest {
         rule.onNodeWithText("VacuumTube is installed but cannot be controlled.").assertExists()
     }
 
+    @Test fun theOtherMatchesOfASearchCanBeChosen() {
+        h.api.onResolve = { WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.next("resolve-music-search.json")) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("June Vale Violet Hour").assertExists()
+        rule.onNodeWithText("Search in Couchside  ·  Spotify").assertExists()
+        rule.onNodeWithText("OR CHOOSE ANOTHER").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("Choose Violet Hour").performScrollTo().performClick()
+        rule.onNodeWithText("Apple Music  ·  June Vale").assertExists()
+        // The search stays within reach.
+        rule.onNodeWithContentDescription("Choose June Vale Violet Hour").performScrollTo().performClick()
+        rule.onNodeWithText("Search in Couchside  ·  Spotify").assertExists()
+        rule.onNodeWithContentDescription("Choose Violet Hour").assertExists()
+    }
+
     @Test fun aRefusedCastSaysWhy() {
         h.launch(host)
         preview()

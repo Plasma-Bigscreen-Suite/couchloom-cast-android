@@ -362,7 +362,10 @@ fun CouchloomNav(
                         problem?.message ?: p.error?.takeIf { it != "offline" }, p.error == "offline", p.sending,
                         ambiguous = if (p.resolve?.ambiguous == true && !p.choiceMade) p.resolve.candidates.size else 0,
                         choices = if (problem != null) p.resolve?.candidates.orEmpty() else emptyList(),
-                        playerProblem = c?.players?.firstOrNull { it.id == p.player }?.problem),
+                        playerProblem = c?.players?.firstOrNull { it.id == p.player }?.problem,
+                        // A search the TV put first was no question, so the other matches are offered below it.
+                        others = p.resolve?.takeIf { problem == null && !it.ambiguous && it.candidates.firstOrNull()?.media?.isSearch == true }
+                            ?.candidates.orEmpty().withIndex().filter { it.index != p.candidate }),
                     onChoose = controller::chooseCandidate,
                     onClose = { controller.closePreview(); nav.popBackStack() }, onTv = { go(Routes.CHOOSE_TV) }, onPlayer = { go(Routes.OVERRIDE) },
                     onStartTime = controller::setStartTimeOn, onAction = { a -> controller.send(a) { afterSend(it) } },

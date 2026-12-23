@@ -82,6 +82,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.ActionLabels
 import io.github.plasmabigscreensuite.couchloomcast.core.Candidate
 import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
 import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
+import io.github.plasmabigscreensuite.couchloomcast.core.QuickShareText
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
@@ -302,6 +303,8 @@ data class PreviewModel(
     val choices: List<Candidate> = emptyList(),
     /** Why the chosen player can't open it now, as the TV reports. */
     val playerProblem: String? = null,
+    /** What the TV offers next to a search, by index: recordings on other services, and the search itself once one is chosen. */
+    val others: List<IndexedValue<Candidate>> = emptyList(),
 )
 
 /** P08 Media preview. Labels follow the sender's real permission. */
@@ -319,13 +322,14 @@ fun PreviewScreen(
     if (!m.loading && m.choices.isNotEmpty()) return PreviewChoices(m, onChoose, onClose)
     val c = m.candidate
     val primary = c?.let { ActionLabels.primary(it.actions, m.interrupt) }
+    val search = c?.media?.isSearch == true && primary?.action == "play_now"
     val canQueue = c != null && ActionLabels.canQueue(c.actions, m.interrupt)
     ScreenScaffold(header = { TitleBar("Preview", NavIcon.Close, onClose) }, footer = {
         when {
             m.offline -> PrimaryButton("Try again", onRetry, icon = Icons.Outlined.Refresh)
             c != null && m.problem == null -> {
-                if (primary != null) PrimaryButton(if (m.sending) "Sending…" else primary.label, { onAction(primary.action) },
-                    icon = Icons.Filled.PlayArrow, enabled = !m.sending)
+                if (primary != null) PrimaryButton(if (m.sending) "Sending…" else if (search) "Open search" else primary.label, { onAction(primary.action) },
+                    icon = if (search) Icons.Outlined.Search else Icons.Filled.PlayArrow, enabled = !m.sending)
                 if (canQueue) {
                     if (primary == null) PrimaryButton("Add to queue", { onAction("queue") }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd, enabled = !m.sending)
                     else SecondaryButton("Add to queue", { onAction("queue") }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd, enabled = !m.sending)
@@ -358,7 +362,8 @@ fun PreviewScreen(
             return@ScreenScaffold
         }
         val media = c.media
-        Box(Modifier.fillMaxWidth().aspectRatio(1.78f).clip(RoundedCornerShape(20.dp))) {
+        // A search rarely has a picture; without one its other matches fit on the screen.
+        if (!media.isSearch || media.artwork != null) Box(Modifier.fillMaxWidth().aspectRatio(1.78f).clip(RoundedCornerShape(20.dp))) {
             Artwork(media.artwork, Modifier.fillMaxSize())
             media.duration?.let {
                 Pill(StartTime.format(it), fg = Cc.Text, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp))
@@ -366,9 +371,9 @@ fun PreviewScreen(
             if (media.live) Pill("Live", fg = Cc.Warning, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp))
         }
         Spacer(Modifier.height(18.dp))
-        Text(media.title, style = MaterialTheme.typography.headlineMedium)
+        Text(media.label, style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
-        Text(listOfNotNull(media.source, media.subtitle?.substringBefore(" · ")).joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+        Text(listOfNotNull(QuickShareText.source(media, m.playerName), media.subtitle?.substringBefore(" · ")?.takeIf { !media.isSearch }).joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
         if (m.ambiguous > 1) {
             Spacer(Modifier.height(6.dp))
             Text("${m.ambiguous} possible matches; the TV will ask which one.", style = MaterialTheme.typography.bodyMedium, color = Cc.Warning)
@@ -399,6 +404,12 @@ fun PreviewScreen(
         }
         m.playerProblem?.let { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.WarningAmber, tint = Cc.Warning) }
         c.notes.forEach { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.Info) }
+        if (m.others.isNotEmpty()) {
+            Spacer(Modifier.height(28.dp))
+            SectionHeader("Or choose another")
+            Spacer(Modifier.height(10.dp))
+            ChoiceList(m.others, onChoose)
+        }
     }
 }
 
@@ -421,19 +432,23 @@ private fun PreviewChoices(m: PreviewModel, onChoose: (Int) -> Unit, onClose: ()
         Spacer(Modifier.height(28.dp))
         SectionHeader("Choose one")
         Spacer(Modifier.height(10.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            m.choices.forEachIndexed { i, c ->
-                val player = c.players.firstOrNull { it.default } ?: c.players.firstOrNull()
-                Panel {
-                    MediaRow(c.media.title, listOfNotNull(c.media.subtitle, c.media.source).joinToString("  ·  "), c.media.artwork,
-                        modifier = Modifier.padding(horizontal = 16.dp), onClick = { onChoose(i) },
-                        trailing = { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Choose ${c.media.title}", tint = Cc.Mint) })
-                    (c.notes.firstOrNull() ?: player?.let { "Opens in ${it.name}" })?.let {
-                        PanelDivider()
-                        InfoNote(it, if (player?.verified == false) Icons.Outlined.Language else Icons.Outlined.SmartDisplay,
-                            Modifier.padding(16.dp), tint = Cc.Secondary)
-                    }
-                }
+        ChoiceList(m.choices.withIndex().toList(), onChoose)
+    }
+}
+
+/** One panel per candidate: what it is and where it opens. */
+@Composable
+private fun ChoiceList(choices: List<IndexedValue<Candidate>>, onChoose: (Int) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    choices.forEach { (i, c) ->
+        val player = c.players.firstOrNull { it.default } ?: c.players.firstOrNull()
+        Panel {
+            MediaRow(c.media.label, listOfNotNull(c.media.subtitle?.takeIf { !c.media.isSearch }, QuickShareText.source(c.media, player?.name)).joinToString("  ·  "), c.media.artwork,
+                modifier = Modifier.padding(horizontal = 16.dp), onClick = { onChoose(i) },
+                trailing = { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Choose ${c.media.label}", tint = Cc.Mint) })
+            (c.notes.firstOrNull() ?: player?.let { "Opens in ${it.name}" })?.let {
+                PanelDivider()
+                InfoNote(it, if (player?.verified == false) Icons.Outlined.Language else Icons.Outlined.SmartDisplay,
+                    Modifier.padding(16.dp), tint = Cc.Secondary)
             }
         }
     }

@@ -62,12 +62,16 @@ object QuickShare {
         data class Blocked(val message: String) : Decision
     }
 
-    /** Sends only one unambiguous candidate with a default player and an action this phone may use. */
+    /**
+     * Sends only one unambiguous candidate with a default player and an action this phone may use. A search
+     * the TV puts first counts as that one, whatever follows it: it plays nothing, and Change shows the rest.
+     */
     fun decide(r: ResolveResponse, you: You?): Decision {
         if (r.candidates.isEmpty()) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: NOTHING_FOUND)
         if (r.problem != null) return Decision.Review(Reason.PROBLEM)
         if (r.ambiguous) return Decision.Review(Reason.AMBIGUOUS)
-        val c = r.candidates.singleOrNull() ?: return Decision.Review(Reason.CHOICES)
+        val c = r.candidates.first()
+        if (r.candidates.size > 1 && !c.media.isSearch) return Decision.Review(Reason.CHOICES)
         val player = c.players.firstOrNull { it.default && it.problem == null }
             ?: return blocked(c.players)?.let(Decision::Blocked) ?: Decision.Review(Reason.NO_PLAYER)
         if (you?.role == "guest") return Decision.Review(Reason.GUEST)
@@ -89,9 +93,13 @@ object QuickShare {
 object QuickShareText {
     private val year = Regex("""^(\d{4})\b""")
 
-    /** "Alpine Light (2025)" for films and series whose subtitle starts with the year; otherwise the title. */
+    /** "Alpine Light (2025)" for films and series whose subtitle starts with the year, a search's words; otherwise the title. */
     fun title(media: Media): String {
         val y = media.subtitle?.let { year.find(it)?.groupValues?.get(1) }
-        return if (y != null && media.type in setOf("movie", "series", "episode")) "${media.title} ($y)" else media.title
+        return if (y != null && media.type in setOf("movie", "series", "episode")) "${media.title} ($y)" else media.label
     }
+
+    /** Where it comes from. A search says that it is one and in which app ([player]): "Search in Couchside  ·  Spotify". */
+    fun source(media: Media, player: String?): String? =
+        if (media.isSearch) listOfNotNull("Search" + player?.let { " in $it" }.orEmpty(), media.source).joinToString("  ·  ") else media.source
 }
