@@ -172,7 +172,7 @@ apksigner sign --ks /path/to/your-release.jks --out couchloom-cast-X.Y.Z.apk ali
 
 Setting only some of the four secrets fails the release build. Keep using the same key: Android refuses an update signed with another one, and so does the in-app updater.
 
-After the build, CI runs `apksigner verify --print-certs` on the APK. A signed build fails unless the APK verifies with a v2 or v3 signature, from exactly one certificate, that is not an Android debug certificate; an unsigned build fails if its APK is named like a signed one or carries a signature. The certificate's SHA-256 goes into the job summary ([Verify a download](#verify-a-download)). The release APK is built only for a release from main; pull requests run the tests and lint but do not build it.
+After the build, CI runs `apksigner verify --print-certs` on the APK. A signed build fails unless the APK verifies with a v2 or v3 signature, from exactly one certificate, that is not an Android debug certificate; an unsigned build fails if its APK is named like a signed one or carries a signature. The certificate's SHA-256 goes into the job summary ([Verify a download](#verify-a-download)). The release APK is built only for a release from main, alongside the tests, and is published only after they pass; pull requests run the tests and lint but do not build it.
 
 ## Tests
 
