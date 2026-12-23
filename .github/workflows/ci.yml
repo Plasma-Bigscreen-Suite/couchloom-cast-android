@@ -106,11 +106,12 @@ jobs:
           java-version: "17"
           android-sdk-packages: platforms;android-37.2 build-tools;37.0.0
       # versionCode = major * 1000000 + minor * 1000 + patch, so minor and patch stay below 1000.
-      # The version goes into the APK only; it is never committed. A pull request builds 0.0.0.
+      # The version goes into the APK only; it is never committed. A pull request builds 0.0.1
+      # (versionCode 1, like a local build).
       - name: Build the release APK
         id: apk
         env:
-          VERSION: ${{ needs.version.outputs.version || '0.0.0' }}
+          VERSION: ${{ needs.version.outputs.version || '0.0.1' }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
