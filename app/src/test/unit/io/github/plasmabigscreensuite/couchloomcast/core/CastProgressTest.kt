@@ -94,9 +94,9 @@ class CastProgressTest {
         assertEquals(Detail("a", "b"), event("""{"code":"a","message":"b"}""").detail)
     }
 
-    /** The next receiver's documented answers, for a cast whose player the phone never saw in a preview. */
+    /** The receiver's documented answers, for a cast whose player the phone never saw in a preview. */
     @Test fun theNextReceiversAnswersNameTheirApp() {
-        fun answer(name: String) = cmd.copy(players = emptyMap(), phase = OutgoingCommand.Phase.CONFIRMED, result = WireJson.decodeFromJsonElement(Fixtures.next(name)))
+        fun answer(name: String) = cmd.copy(players = emptyMap(), phase = OutgoingCommand.Phase.CONFIRMED, result = WireJson.decodeFromJsonElement(Fixtures.response(name)))
         check(answer("command-opening.json"), CastStage.OPENING, "Opening in Stremio TV…")
         check(answer("command-shown.json"), CastStage.READY, "Searching in Couchside.", "Pick the right result on the TV.")
         val partial = answer("command-partial.json")

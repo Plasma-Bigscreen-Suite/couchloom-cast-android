@@ -63,6 +63,17 @@ class CastApiTest {
     private fun response(name: String) = Fixtures.response(name).toString()
     private fun next() = requests.poll(5, TimeUnit.SECONDS)
 
+    /** The contract's two bodies, key for key: an older receiver refuses any key but the first. */
+    @Test fun aMirrorIsAskedForAsTheContractSays() = runBlocking {
+        answer = { ok(response("mirror-started.json")) }
+        fun documented(name: String) = WireJson.parseToJsonElement(Fixtures.text("requests/$name")).jsonObject["value"]!!
+        fun sent() = WireJson.parseToJsonElement(next()!!.removePrefix("POST /api/v1/mirror "))
+        api().mirrorStart("0123456789abcdef")
+        assertEquals(documented("mirror-start.json"), sent())
+        assertTrue(api().mirrorStart("0123456789abcdef", MirrorOptions("balanced", audio = true)).audio)
+        assertEquals(documented("mirror-start-sound.json"), sent())
+    }
+
     @Test fun everyCallUsesItsDocumentedRoute() = runBlocking {
         val a = api()
         answer = { r ->

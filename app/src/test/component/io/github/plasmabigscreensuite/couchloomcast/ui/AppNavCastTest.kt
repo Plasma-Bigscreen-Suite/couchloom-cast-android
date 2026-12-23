@@ -275,7 +275,7 @@ class AppNavCastTest {
     }
 
     @Test fun theOtherMatchesOfASearchCanBeChosen() {
-        h.api.onResolve = { WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.next("resolve-music-search.json")) }
+        h.api.onResolve = { WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.response("resolve-music-search.json")) }
         h.launch(host)
         preview()
         rule.onNodeWithText("June Vale Violet Hour").assertExists()
@@ -290,7 +290,7 @@ class AppNavCastTest {
     }
 
     @Test fun theTvsReasonForHavingNoAppIsShown() {
-        val r = WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.next("resolve-uncontrollable.json"))
+        val r = WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.response("resolve-uncontrollable.json"))
         h.api.onResolve = { r.copy(candidates = r.candidates.map { it.copy(actions = listOf("ask", "queue")) }) }
         h.launch(host)
         preview()

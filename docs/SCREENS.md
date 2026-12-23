@@ -40,7 +40,7 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P21 | Preferences | `MoreScreen` | `screens/MoreScreens.kt` | none | `p21Preferences` |
 | P22 | Offline recovery | `OfflineScreen` | `screens/CastScreens.kt` | `design/Artwork/alpine-light.jpg` | `p22Offline` |
 | P23 | Player override | `PlayerOverrideScreen` | `screens/CastScreens.kt` | `household.json` (now playing) | `p23PlayerOverride` |
-| P08 | Media preview of a search, with the other matches | `PreviewScreen` (`ChoiceList`) | `screens/CastScreens.kt` | `next/responses/resolve-music-search.json` (`app/src/test/fixtures`) | `p08Search` |
+| P08 | Media preview of a search, with the other matches | `PreviewScreen` (`ChoiceList`) | `screens/CastScreens.kt` | `responses/resolve-music-search.json` | `p08Search` |
 | P25 | Quick share sheet (over the app you shared from) | `QuickShareSheet` | `screens/ShareScreens.kt` | `share/payloads.json` (`netflix-title`), `resolve-matched.json` | `p25QuickShare` |
 | P25 | Quick share: it failed on the TV | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Failed` |
 | P25 | Quick share: the TV didn't answer | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Offline` |

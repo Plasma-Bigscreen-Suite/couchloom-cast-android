@@ -97,7 +97,7 @@ class QuickShareControllerTest {
 
     @Test fun aSearchIsSentAtOnceAndTheOtherMatchesWaitBehindChange() = runTest {
         val h = h()
-        h.api.onResolve = { WireJson.decodeFromJsonElement(Fixtures.next("resolve-music-search.json")) }
+        h.api.onResolve = { WireJson.decodeFromJsonElement(Fixtures.response("resolve-music-search.json")) }
         h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
         h.share("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8")
         assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
@@ -420,7 +420,7 @@ class QuickShareControllerTest {
 
     @Test fun aTvWithoutAUsableAppIsNotAskedInVainAndChangeStillQueues() = runTest {
         val h = h()
-        val away: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.next("resolve-uncontrollable.json"))
+        val away: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.response("resolve-uncontrollable.json"))
         h.api.onResolve = { away }
         h.share(netflix)
         assertEquals(QuickShareUi.Phase.BLOCKED, h.q.phase)

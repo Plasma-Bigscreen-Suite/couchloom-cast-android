@@ -76,7 +76,8 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
         }
     }
 
-    var onInfo: () -> InfoResponse = { WireJson.decodeFromJsonElement(Fixtures.response("info.json")) }
+    /** An older receiver, unless a test names capabilities. */
+    var onInfo: () -> InfoResponse = { WireJson.decodeFromJsonElement(Fixtures.olderInfo()) }
     var onPairStart: (PairStartBody) -> PairStartResponse = { PairStartResponse("p-1", "7KQ4-MXD2", "2026-12-21T20:47:00Z") }
     var onPairPoll: (String) -> PairPollResponse = { PairPollResponse("approved", "d-1", "tok-1") }
     var onResolve: (JsonObject) -> ResolveResponse = { WireJson.decodeFromJsonElement(Fixtures.response("resolve.json")) }

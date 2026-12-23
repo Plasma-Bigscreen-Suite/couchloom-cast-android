@@ -100,7 +100,7 @@ class QuickShareTest {
     }
 
     @Test fun anAppThatCantBeControlledIsExplainedInTheTvsWords() {
-        val r: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.next("resolve-uncontrollable.json"))
+        val r: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.response("resolve-uncontrollable.json"))
         assertEquals(Decision.Blocked("Stremio TV is installed but cannot be controlled; its control hook is missing"), QuickShare.decide(r, device))
         assertEquals(Decision.Blocked("Stremio TV is installed but cannot be controlled."), QuickShare.decide(r.copy(problem = ProblemInfo("player_unreachable")), device))
         assertEquals("several, none of which opens", Decision.Blocked(r.problem!!.message), QuickShare.decide(r.copy(candidates = r.candidates + r.candidates), device))
@@ -115,7 +115,7 @@ class QuickShareTest {
         assertEquals(Decision.Send("play_now", "couchside"), QuickShare.decide(one.copy(candidates = listOf(search)), device))
     }
 
-    private val searchFirst: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.next("resolve-music-search.json"))
+    private val searchFirst: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.response("resolve-music-search.json"))
 
     @Test fun aSearchInFrontOfOtherMatchesIsSent() {
         assertEquals(2, searchFirst.candidates.size)

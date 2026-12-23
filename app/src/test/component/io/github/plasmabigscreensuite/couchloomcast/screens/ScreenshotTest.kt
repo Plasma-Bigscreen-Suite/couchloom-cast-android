@@ -278,7 +278,7 @@ class ScreenshotTest {
     }
 
     @Test fun p08Search() {
-        val r = io.github.plasmabigscreensuite.couchloomcast.core.WireJson.decodeFromJsonElement(io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse.serializer(), Fixtures.next("resolve-music-search.json"))
+        val r = io.github.plasmabigscreensuite.couchloomcast.core.WireJson.decodeFromJsonElement(io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse.serializer(), Fixtures.response("resolve-music-search.json"))
         shot("P08-media-preview-search") {
             PreviewScreen(PreviewModel("Living Room TV", r.candidates[0], "Couchside", startTimeOn = true, interrupt = "play_now",
                 loading = false, problem = null, offline = false, sending = false, others = r.candidates.withIndex().drop(1)))

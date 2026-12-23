@@ -245,7 +245,7 @@ See couchloom-cast's `protocol/CONTRACT.md` for the wire format.
 
 ## Contract fixtures
 
-The tests decode the contract's sample messages from `contract/fixtures/` (and `responses/`): a copy of couchloom-cast's `protocol/fixtures`. `contract/STAMP` records the contract version, protocol number and couchloom-cast commit it came from, and `contract/SHA256SUMS` lists every file's checksum. `ContractCopyTest` fails if the copy and the manifest disagree or if a fixture claims another protocol number than the stamp (and the app's `PROTOCOL_VERSION`). `app/src/test/fixtures/next/` holds copies of fixtures that only the next receiver has; delete it, and `Fixtures.next`, once `contract/` is refreshed from that release. To refresh the copy after the contract changes:
+The tests decode the contract's sample messages from `contract/fixtures/` (and `responses/`): a copy of couchloom-cast's `protocol/fixtures`. `contract/STAMP` records the contract version, protocol number and couchloom-cast commit it came from, and `contract/SHA256SUMS` lists every file's checksum. `ContractCopyTest` fails if the copy and the manifest disagree or if a fixture claims another protocol number than the stamp (and the app's `PROTOCOL_VERSION`). To refresh the copy after the contract changes:
 
 ```sh
 sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast checkout

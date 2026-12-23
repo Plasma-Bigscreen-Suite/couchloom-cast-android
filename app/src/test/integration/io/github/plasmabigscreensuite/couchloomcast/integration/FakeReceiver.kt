@@ -164,7 +164,7 @@ class FakeReceiver : AutoCloseable {
             ?.let { json.parseToJsonElement(it).jsonObject }
         // Signed-out routes.
         when {
-            path == "/api/v1/info" -> return ok(JsonObject(fixture("info.json").jsonObject + mapOf(
+            path == "/api/v1/info" -> return ok(JsonObject(Fixtures.olderInfo() + mapOf(
                 "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available")) +
                 (mirrorCapabilities?.let { mapOf("capabilities" to buildJsonObject { put("mirror", it) }) } ?: emptyMap())))
             path == "/api/v1/pair/start" -> return ok(buildJsonObject {
