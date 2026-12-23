@@ -108,7 +108,7 @@ The phone keeps the first link in the shared text, removes trailing punctuation,
 | YouTube (`youtube.com`, `youtu.be`, with start time) | VacuumTube. |
 | Apple Podcasts episodes, Pocket Casts, Overcast | The episode's audio in the video player. |
 | Apple Podcasts shows, RSS feeds | The latest episodes, offered as a choice. |
-| Twitch (channels, videos, clips), Vimeo | The page in the TV's web browser. |
+| Twitch (channels, videos, clips), Vimeo | The stream in the TV's video player. When the TV finds none (offline channel, sign-in, a site change), the page in the TV's web browser, with the reason as a note; playback isn't checked there. |
 | Any other web page | The page in the TV's web browser; playback isn't checked. |
 
 Text without a link is refused on the phone with a message, and nothing is sent.
