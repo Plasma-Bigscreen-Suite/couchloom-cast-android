@@ -39,6 +39,9 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P21 | Preferences | `MoreScreen` | `screens/MoreScreens.kt` | none | `p21Preferences` |
 | P22 | Offline recovery | `OfflineScreen` | `screens/CastScreens.kt` | `design/Artwork/alpine-light.jpg` | `p22Offline` |
 | P23 | Player override | `PlayerOverrideScreen` | `screens/CastScreens.kt` | `household.json` (now playing) | `p23PlayerOverride` |
+| P25 | Quick share sheet (over the app you shared from) | `QuickShareSheet` | `screens/ShareScreens.kt` | `share/payloads.json` (`netflix-title`), `resolve-matched.json` | `p25QuickShare` |
+| P26 | Media preview with choices | `PreviewScreen` (`PreviewChoices`) | `screens/CastScreens.kt` | `resolve-choices.json` | `p26PreviewChoices` |
+| P27 | Default TV for sharing | `ShareTvScreen` | `screens/ShareScreens.kt` | rows built in the test | `p27ShareTv` |
 | U01 | App updates: up to date | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u01UpToDate` |
 | U02 | App updates: newer version found | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u02Available` |
 | U03 | App updates: downloading | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u03Downloading` |
@@ -46,6 +49,9 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | U05 | App updates: installs from this app not allowed yet | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u05AllowInstalls` |
 | U06 | App updates: an update refused (other signing key) | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u06Refused` |
 | U07 | App updates: debug build | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u07DevelopmentBuild` |
+
+P25–P27 have no reference in `design/Phone/` yet, so `compare_screens.py` has nothing to put
+next to them. They reuse the shared pieces below and the P08 and P12 layouts.
 
 Shared pieces (header, title bar, room selector, panels, rows, buttons, slider, bottom bar) are in
 `components/Components.kt` and `components/Scaffold.kt`. Colours, type and sizes are in
@@ -79,6 +85,9 @@ These are intentional, or come from native controls:
   belong to the web install page. The build version is shown in the Android card.
 - **P05, P11.** The *Recent casts* row and the history list show what `household.json` contains,
   so P05 shows *Italian summer* where the reference shows *Violet Hour*.
+- **P21** adds a *Sharing* section (*Quick share*, and *Default TV for sharing* when two or more
+  TVs are paired) between *Privacy & controls* and *Help*, so *Help* starts lower than in the
+  reference.
 - **P12** adds *Forget this TV* under the room settings.
 - **P21** adds *App updates* under *Phone setup & shortcuts* (the section is *Help & updates*), so the
   panel continues below the fold. **U01–U07**, the App updates screen it opens, have no reference;
