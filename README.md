@@ -213,6 +213,7 @@ Robolectric downloads its Android runtime jars (API 29, 33 and 34) the first tim
 | `CAMERA` | Scan the pairing QR code on the TV. It is decoded on the phone with ZXing; no image leaves the phone. Optional: you can type the code instead. |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Show TV playback controls on the lock screen and in the notification shade while something you cast is playing. It stops when playback ends, when you turn off *Media controls*, or after the app has been idle. |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Screen mirroring. Android asks for consent every time, and a notification with **Stop** stays up while mirroring. |
+| `RECORD_AUDIO` | Only for **Share device audio** while mirroring. Android requires it to capture what the phone plays (Android 10 and later) and asks when you start mirroring with the switch on; the switch is off until you turn it on. The app never opens the microphone. Denied: the TV shows the picture without audio. |
 | `POST_NOTIFICATIONS` | Those two notifications, and the update notifications (an update waits for your confirmation, or for installs from this app to be allowed). Asked for on Android 13 and later right before mirroring starts. If it is denied, those notifications do not appear, but the app keeps working; App updates shows the same state. |
 | `REQUEST_INSTALL_PACKAGES` | Install a verified update from this app's GitHub releases ([Updates](#updates)). Android also needs you to allow **Install unknown apps** for Couchloom Cast once. |
 | `UPDATE_PACKAGES_WITHOUT_USER_ACTION` | Android 12 and later: install those updates without asking each time, once Couchloom Cast installed itself. |
@@ -255,6 +256,7 @@ sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast chec
 | `app/src/main/java/…/ui` | Compose theme, components, screens and navigation. |
 | `app/src/main/java/…/media` | Media3 session that mirrors TV playback onto the phone's controls. |
 | `app/src/main/java/…/mirror` | MediaProjection plus WebRTC screen mirroring. |
+| `app/src/main/java/…/mirror/audio` | What the phone plays, as a stereo Opus track of the same WebRTC session. libwebrtc can only open the microphone, so `PlaybackRecordTransform` in `app/build.gradle.kts` points its recorder at the playback capture instead. |
 | `app/src/main/java/…/transfer` | Chunked local file transfer. |
 | `app/src/main/java/…/qr` | CameraX and ZXing QR scanning. |
 | `app/src/main/java/…/update` | Self-update: GitHub release check, checksum and signer verification, PackageInstaller session, daily WorkManager job. |

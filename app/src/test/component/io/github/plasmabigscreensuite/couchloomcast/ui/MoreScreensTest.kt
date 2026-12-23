@@ -17,11 +17,13 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
@@ -40,6 +42,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.screens.TransferScreen
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.TvRowModel
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.TvTrustScreen
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.YourTvsScreen
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -323,6 +326,20 @@ class MoreScreensTest {
         rule.onNodeWithText("High quality").performClick()
         rule.onNodeWithContentDescription("Back").performClick()
         assertEquals(listOf("high", "back"), taps)
+    }
+
+    @Test fun mirrorAudioSwitch() {
+        var audio by mutableStateOf(MirrorAudio.switch(34, wanted = false, tvPlays = true))
+        rule.show { MirrorScreen("Living Room TV", "idle", null, audio = audio, onAudio = { taps += "audio $it" }) }
+        val row = rule.onNodeWithText("Share device audio")
+        row.performScrollTo().assert(hasStateDescription("Off")).performClick()
+        audio = MirrorAudio.switch(34, wanted = true, tvPlays = true)
+        row.assert(hasStateDescription("On")).performClick()
+        rule.onNodeWithText(MirrorAudio.PERMISSION).performScrollTo().assertIsDisplayed()
+        audio = MirrorAudio.switch(28, wanted = true, tvPlays = true)
+        rule.onNodeWithText(MirrorAudio.TOO_OLD).performScrollTo().assertIsDisplayed()
+        row.assertIsNotEnabled().performClick()
+        assertEquals(listOf("audio true", "audio false"), taps)
     }
 
     // ---- setup help, trust, source picker ---------------------------------------------------------------

@@ -108,6 +108,12 @@ data class MirrorUi(
     enum class Phase { IDLE, AWAITING_CONSENT, CONNECTING, LIVE, FAILED, STOPPED }
 }
 
+/**
+ * Audio while mirroring. [tvPlays] is the answer of TV [tvId]; [included] says whether the running
+ * session carries audio (null: no session) and [note] why it doesn't.
+ */
+data class MirrorAudioUi(val tvId: String? = null, val tvPlays: Boolean? = null, val included: Boolean? = null, val note: String? = null)
+
 /** This phone's own cast history, read with `GET /api/v1/history` (device snapshots never carry it). */
 data class HistoryUi(val enabled: Boolean = true, val items: List<HistoryRow> = emptyList(), val loaded: Boolean = false)
 
@@ -124,12 +130,15 @@ data class AppUi(
     val transfer: TransferUi? = null,
     val immich: ImmichUi = ImmichUi(),
     val mirror: MirrorUi = MirrorUi(),
+    val mirrorAudio: MirrorAudioUi = MirrorAudioUi(),
     val history: HistoryUi = HistoryUi(),
     val notice: String? = null,
     val quick: QuickShareUi? = null,
     val settings: Settings.Values = Settings.Values(),
 ) {
     val activeTv: PairedTv? get() = tvs.firstOrNull { it.tvId == activeTvId }
+    /** Whether the active TV plays phone audio while mirroring; null until it said so. */
+    val tvPlaysAudio: Boolean? get() = mirrorAudio.tvPlays.takeIf { mirrorAudio.tvId == activeTvId }
     val uncertain: OutgoingCommand? get() = commands.lastOrNull {
         it.phase == OutgoingCommand.Phase.UNCERTAIN || it.phase == OutgoingCommand.Phase.NOT_RECEIVED
     }

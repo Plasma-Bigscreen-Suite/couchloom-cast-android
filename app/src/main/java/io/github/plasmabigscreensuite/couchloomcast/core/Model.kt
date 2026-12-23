@@ -139,6 +139,8 @@ data class MirrorState(
     val state: String = "connecting",
     val width: Int? = null,
     val height: Int? = null,
+    /** `off`, `playing` or `unavailable`; absent on older receivers. */
+    val audio: String? = null,
 )
 
 @Serializable

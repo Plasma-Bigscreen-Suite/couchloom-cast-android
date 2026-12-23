@@ -49,7 +49,7 @@ fun MirrorQualityScreen(selected: MirrorProfile, onPick: (MirrorProfile) -> Unit
 
 /** The quality row of the mirror screen: a choice before mirroring, what is in use while it runs. */
 @Composable
-fun MirrorQualityPanel(profile: MirrorProfile, inUse: String?, onQuality: () -> Unit) = Panel {
+fun MirrorQualityRow(profile: MirrorProfile, inUse: String?, onQuality: () -> Unit) {
     if (inUse == null) PanelRow("Quality", profile.label, Icons.Outlined.Tune, onClick = onQuality)
     else PanelRow("Quality", inUse, Icons.Outlined.Tune)
 }

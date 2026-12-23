@@ -947,6 +947,24 @@ class AppControllerTest {
 
     // ---- mirror ----------------------------------------------------------------------------------------------
 
+    @Test fun theTvSaysWhetherItPlaysPhoneAudio() = runTest {
+        val h = h()
+        h.c.checkTvAudio()
+        assertNull("no TV to ask", h.ui.tvPlaysAudio)
+        h.online()
+        h.api.fail["info"] = { IOException() }
+        h.c.checkTvAudio()
+        assertNull("no answer", h.ui.tvPlaysAudio)
+        h.api.fail.clear()
+        h.c.checkTvAudio()
+        assertEquals("an older receiver names no capabilities", false, h.ui.tvPlaysAudio)
+        val info = h.api.onInfo()
+        h.api.onInfo = { info.copy(capabilities = TvCapabilities(MirrorCapabilities(audio = true))) }
+        h.c.checkTvAudio()
+        assertEquals(true, h.ui.tvPlaysAudio)
+        assertNull("one TV's answer is not another's", h.ui.copy(activeTvId = "tv-other").tvPlaysAudio)
+    }
+
     @Test fun mirrorSession() = runTest {
         val h = h()
         assertNull(h.c.mirrorCreate(noHardware))
@@ -981,6 +999,7 @@ class AppControllerTest {
         // Sound needs the phone's wish, the TV's ability and the TV's word for this session.
         tv(audio = false)
         assertFalse(h.c.mirrorCreate(noHardware, audio = true)!!.plan.audio)
+        assertEquals("the same answer tells the switch", false, h.ui.tvPlaysAudio)
         tv(audio = true)
         assertFalse("the TV says no this time", h.c.mirrorCreate(noHardware, audio = true)!!.plan.audio)
         h.api.onMirrorStart = { MirrorCreated("m-2", audio = true) }

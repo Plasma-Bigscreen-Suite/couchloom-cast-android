@@ -14,6 +14,9 @@ import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
 import io.github.plasmabigscreensuite.couchloomcast.mirror.PhoneEncoders
 import io.github.plasmabigscreensuite.couchloomcast.mirror.WebRtcMirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudioSender
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.PlaybackAudioSource
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.WebRtcAudioSender
 import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
@@ -81,6 +84,7 @@ open class CouchloomApplication : Application() {
     protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi = CastApi(endpoint, onPinSeen)
     open val encoders: EncoderAbility by lazy { PhoneEncoders() }
     open fun newMirrorTransport(context: Context): MirrorTransport = WebRtcMirrorTransport(context)
+    open fun newMirrorAudio(context: Context, onFailed: () -> Unit): MirrorAudioSender = WebRtcAudioSender(context, PlaybackAudioSource(context), onFailed)
 
     fun deviceName(): String =
         AndroidSettings.Global.getString(contentResolver, AndroidSettings.Global.DEVICE_NAME)

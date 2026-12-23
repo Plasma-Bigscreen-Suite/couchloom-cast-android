@@ -122,6 +122,8 @@ class Settings(private val prefs: SharedPreferences) {
         val shareTvId: String? = null,
         /** The mirroring quality ([MirrorProfile.id]). */
         val mirrorProfile: String = MirrorProfile.AUTO.id,
+        /** Send what the phone plays along with the mirrored screen. Off until chosen: it needs the audio permission. */
+        val mirrorAudio: Boolean = false,
     )
 
     private val state = MutableStateFlow(read())
@@ -135,6 +137,7 @@ class Settings(private val prefs: SharedPreferences) {
         quickShare = prefs.getBoolean("quick_share", true),
         shareTvId = prefs.getString("share_tv_id", null),
         mirrorProfile = MirrorProfile.of(prefs.getString("mirror_profile", null)).id,
+        mirrorAudio = prefs.getBoolean("mirror_audio", false),
     )
 
     fun set(key: String, value: Boolean) {

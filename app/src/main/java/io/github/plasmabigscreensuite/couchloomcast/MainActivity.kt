@@ -29,6 +29,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.message
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.media.RemoteSessionService
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorService
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
 import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveryStatus
@@ -62,7 +63,9 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         localNetworkDenied.value = !ok
         if (ok) discovery.start()
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> launchMirrorConsent() }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> requestAudioThenConsent() }
+    // Refused audio still mirrors the picture; the mirror screen says why there is no audio.
+    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> launchMirrorConsent() }
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { startTransfer(it) } }
     private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startTransfer(it) } }
     private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -186,7 +189,15 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
     override fun requestMirrorConsent() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else launchMirrorConsent()
+        } else requestAudioThenConsent()
+    }
+
+    /** Android requires the audio permission to capture what the phone plays; the mirror screen says so first. */
+    private fun requestAudioThenConsent() {
+        val ui = controller.ui.value
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (MirrorAudio.needsPermission(ui.settings.mirrorAudio, Build.VERSION.SDK_INT, ui.tvPlaysAudio, granted)) audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        else launchMirrorConsent()
     }
 
     /** A fresh system consent every time; the result is used once by the service. */

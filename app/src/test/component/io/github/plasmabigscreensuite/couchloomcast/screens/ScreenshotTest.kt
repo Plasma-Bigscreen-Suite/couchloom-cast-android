@@ -29,6 +29,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalImmediate
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateUi
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -170,6 +171,14 @@ class ScreenshotTest {
     }
 
     @Test fun p19Mirror() = shot("P19-screen-mirroring") { MirrorScreen("Living Room TV", "idle", null) }
+
+    @Test fun p19MirrorAudioOn() = shot("P19-screen-mirroring-audio-on") {
+        MirrorScreen("Living Room TV", "idle", null, audio = MirrorAudio.switch(34, wanted = true, tvPlays = true))
+    }
+
+    @Test fun p19MirrorAudioUnavailable() = shot("P19-screen-mirroring-audio-unavailable") {
+        MirrorScreen("Living Room TV", "live", null, quality = "Automatic: up to 720p, 30 frames a second", audio = MirrorAudio.switch(34, wanted = true, tvPlays = true, included = false, note = MirrorAudio.NOT_ALLOWED))
+    }
 
     @Test fun p21Preferences() = shot("P21-preferences") {
         MoreScreen("Living Room TV and 2 more", privateSession = false, mediaControls = true, nearbyDiscovery = true,

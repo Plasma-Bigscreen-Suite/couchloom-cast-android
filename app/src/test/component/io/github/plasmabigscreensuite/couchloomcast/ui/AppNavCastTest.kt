@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.app.TransferUi
@@ -36,6 +37,10 @@ import io.github.plasmabigscreensuite.couchloomcast.core.You
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
 import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Dest
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.TvCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import org.junit.After
@@ -494,6 +499,37 @@ class AppNavCastTest {
         rule.onNodeWithText("Balanced").performScrollTo().performClick(); rule.waitForIdle()
         rule.onNodeWithContentDescription("Back").performClick(); rule.waitForIdle()
         assertEquals(Routes.MIRROR, h.route)
+    }
+
+    @Test fun mirrorOffersPhoneAudioWhenTheTvPlaysIt() {
+        h.api.onInfo = { InfoResponse(1, h.api.snapshot.tv.id, "Living Room TV", pin = PIN, capabilities = TvCapabilities(MirrorCapabilities(audio = true))) }
+        h.launch(host)
+        h.go(Routes.MIRROR)
+        rule.waitForIdle()
+        rule.onNodeWithText(MirrorAudio.PERMISSION).assertDoesNotExist()
+        rule.onNodeWithText("Share device audio").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertTrue(h.ui.settings.mirrorAudio)
+        rule.onNodeWithText(MirrorAudio.PERMISSION).performScrollTo().assertIsDisplayed()
+        // While mirroring the switch pauses and resumes the sound.
+        h.c.mirrorPhase(MirrorUi.Phase.LIVE); h.c.mirrorAudio(true); rule.waitForIdle()
+        rule.onNodeWithText("Share device audio").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertFalse(h.ui.settings.mirrorAudio)
+        rule.onNodeWithText(MirrorAudio.PAUSED).assertIsDisplayed()
+        // A session without audio says why.
+        h.c.mirrorAudio(false, MirrorAudio.NOT_ALLOWED); rule.waitForIdle()
+        rule.onNodeWithText(MirrorAudio.NOT_ALLOWED).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Share device audio").assertIsNotEnabled()
+    }
+
+    @Test fun mirrorSaysWhenTheTvCannotPlayPhoneAudio() {
+        h.launch(host)  // the fixture's info names no capabilities, as an older receiver
+        h.go(Routes.MIRROR)
+        rule.waitForIdle()
+        rule.onNodeWithText(MirrorAudio.TV_CANNOT).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Share device audio").assertIsNotEnabled()
+        assertEquals(false, h.ui.tvPlaysAudio)
     }
 
     @Test fun mirrorAsksAndroidForConsentAndStops() {

@@ -36,6 +36,7 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P17 | Music controls | `MusicScreen` | `screens/ControlScreens.kt` | `music.json` | `p17Music` |
 | P18 | Ready in Stremio | `ReadyInAppScreen` | `screens/CastScreens.kt` | `match.json` | `p18ReadyInStremio` |
 | P19 | Screen mirroring | `MirrorScreen` | `screens/MoreScreens.kt` | none | `p19Mirror` |
+| P19 | Screen mirroring: phone audio on; not available in this session | `MirrorScreen` | `screens/MoreScreens.kt` | `MirrorAudio.switch` states | `p19MirrorAudioOn`, `p19MirrorAudioUnavailable` |
 | P21 | Preferences | `MoreScreen` | `screens/MoreScreens.kt` | none | `p21Preferences` |
 | P22 | Offline recovery | `OfflineScreen` | `screens/CastScreens.kt` | `design/Artwork/alpine-light.jpg` | `p22Offline` |
 | P23 | Player override | `PlayerOverrideScreen` | `screens/CastScreens.kt` | `household.json` (now playing) | `p23PlayerOverride` |

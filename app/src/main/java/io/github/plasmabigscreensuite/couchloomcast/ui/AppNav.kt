@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -44,6 +45,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.Sizes
 import io.github.plasmabigscreensuite.couchloomcast.core.StartTime
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
 import io.github.plasmabigscreensuite.couchloomcast.core.parseInstant
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
 import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
 import io.github.plasmabigscreensuite.couchloomcast.qr.QrScanScreen
@@ -461,6 +463,7 @@ fun CouchloomNav(
                     onDone = { controller.clearTransfer(); nav.popBackStack() }, onBack = { if (t.phase == TransferUi.Phase.SENDING) controller.cancelTransfer(); nav.popBackStack() })
             }
             composable(Routes.MIRROR) {
+                LaunchedEffect(ui.activeTvId, ui.connection) { controller.checkTvAudio() }
                 var details by rememberSaveable { mutableStateOf(false) }
                 // Measured only while this is on screen: not with the app in the background.
                 LifecycleStartEffect(details) {
@@ -471,7 +474,9 @@ fun CouchloomNav(
                     onContinue = { controller.mirrorPhase(MirrorUi.Phase.AWAITING_CONSENT); host.requestMirrorConsent() },
                     onStop = host::stopMirror, onClose = { nav.popBackStack() },
                     profile = MirrorProfile.of(ui.settings.mirrorProfile), quality = ui.mirror.quality, onQuality = { go(Routes.MIRROR_QUALITY) },
-                    detailsOpen = details, details = ui.mirror.details, onDetails = { details = it })
+                    detailsOpen = details, details = ui.mirror.details, onDetails = { details = it },
+                    audio = MirrorAudio.switch(Build.VERSION.SDK_INT, ui.settings.mirrorAudio, ui.tvPlaysAudio, ui.mirrorAudio.included, ui.mirrorAudio.note, ui.snapshot?.mirror?.audio),
+                    onAudio = { controller.setSetting("mirror_audio", it) })
             }
             composable(Routes.MIRROR_QUALITY) {
                 MirrorQualityScreen(MirrorProfile.of(ui.settings.mirrorProfile), onPick = { controller.setMirrorProfile(it); nav.popBackStack() },

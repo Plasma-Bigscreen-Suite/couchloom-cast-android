@@ -28,8 +28,11 @@ import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorService
 import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
 import io.github.plasmabigscreensuite.couchloomcast.ui.TALL
 import io.github.plasmabigscreensuite.couchloomcast.ui.isHeading
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.core.TvCapabilities
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -303,6 +306,41 @@ class MainActivityTest {
         assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
         assertEquals("Screen sharing wasn’t allowed. Nothing was captured.", ui.mirror.message)
         assertNull(shadowOf(app).peekNextStartedService())
+    }
+
+    /** The TV plays phone audio and the person turned the switch on. */
+    private fun wantAudio() {
+        val info = app.api.onInfo()
+        app.api.onInfo = { info.copy(capabilities = TvCapabilities(MirrorCapabilities(audio = true))) }
+        app.pair()
+        runBlocking { app.controller.checkTvAudio() }
+        app.controller.setSetting("mirror_audio", true); idle()
+    }
+
+    @Test fun sharingAudioAsksForItsPermissionBeforeConsent() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        launch()
+        wantAudio()
+        activity.requestMirrorConsent()
+        assertEquals(Manifest.permission.RECORD_AUDIO, shadowOf(activity).lastRequestedPermission.requestedPermissions.single())
+        assertEquals("only the permission prompt so far", "android.content.pm.action.REQUEST_PERMISSIONS",
+            shadowOf(activity).peekNextStartedActivityForResult().intent.action)
+        // Refused: mirroring goes on, without audio.
+        answerPermission(granted = false)
+        shadowOf(activity).receiveResult(consentIntent(), Activity.RESULT_OK, Intent("projection"))
+        rule.waitForIdle()
+        // The TV is playing something, so its media controls may have started first.
+        val started = generateSequence { shadowOf(app).nextStartedService }.map { it.component!!.className }.toList()
+        assertTrue(started.toString(), MirrorService::class.java.name in started)
+    }
+
+    @Test fun anAllowedAudioPermissionIsNotAskedAgain() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO)
+        launch()
+        wantAudio()
+        activity.requestMirrorConsent()
+        assertNull(shadowOf(activity).lastRequestedPermission)
+        shadowOf(activity).receiveResult(consentIntent(), Activity.RESULT_CANCELED, null)
     }
 
     @Test fun anOkWithoutDataIsNoConsent() {

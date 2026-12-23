@@ -14,6 +14,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PROTOCOL_VERSION
 import io.github.plasmabigscreensuite.couchloomcast.core.BoundCode
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.PairTarget
 import io.github.plasmabigscreensuite.couchloomcast.core.PairingCode
@@ -772,7 +773,7 @@ class AppController(
         val a = api ?: return null
         val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
         return runCatching {
-            val tv = runCatching { a.info().capabilities.mirror }.getOrNull()
+            val tv = mirrorCapabilities(a)
             val withAudio = audio && tv?.audio == true
             val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
             MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
@@ -795,6 +796,24 @@ class AppController(
             _ui.update { if (it.mirror.detailsOpen) it.copy(mirror = it.mirror.copy(tvStats = stats)) else it }
         }
     }
+
+    /** Asks the active TV whether it plays phone audio. No answer leaves what is known. */
+    suspend fun checkTvAudio() {
+        mirrorCapabilities(api ?: return)
+    }
+
+    /** What the TV says it can do while mirroring; what it says about sound is kept. Null: an older receiver, or no answer. */
+    private suspend fun mirrorCapabilities(a: ReceiverApi): MirrorCapabilities? {
+        val tvId = _ui.value.activeTvId
+        val info = runCatching { a.info() }.getOrNull() ?: return null
+        val tv = info.capabilities.mirror
+        _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(tvId = tvId, tvPlays = tv?.audio == true)) }
+        return tv
+    }
+
+    /** The running session's audio ([included] null: no session) and why it has none. */
+    fun mirrorAudio(included: Boolean?, note: String? = null) =
+        _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(included = included, note = note)) }
 
     fun mirrorStopRemote(id: String) = apiCall { it.mirrorStop(id) }
 

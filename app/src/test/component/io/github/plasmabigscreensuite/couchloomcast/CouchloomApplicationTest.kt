@@ -5,6 +5,7 @@ import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import io.github.plasmabigscreensuite.couchloomcast.mirror.WebRtcMirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.WebRtcAudioSender
 import io.github.plasmabigscreensuite.couchloomcast.net.CastApi
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
@@ -140,6 +141,7 @@ class CouchloomApplicationFactoriesTest {
         assertTrue(app.sealer() is KeystoreSealer)
         assertTrue(app.api(Endpoint("192.0.2.10", 8771, "pin", "tok")) is CastApi)
         assertTrue(app.newMirrorTransport(app) is WebRtcMirrorTransport)
+        assertTrue(app.newMirrorAudio(app) {} is WebRtcAudioSender)
         assertTrue(app.controller.ui.value.tvs.isEmpty())
     }
 }
