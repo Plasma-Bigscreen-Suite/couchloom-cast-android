@@ -77,6 +77,25 @@ class FakeReceiver : AutoCloseable {
 
     // ---- test controls ------------------------------------------------------------------------------------
 
+    /** What `/api/v1/resolve` answers with (a fixture in `responses/`). */
+    @Volatile var resolveFixture = "resolve.json"
+
+    /** The status a started command (not queued, not asked) reports: `playing`, or `opening` while the player loads. */
+    @Volatile var startStatus = "playing"
+
+    /** A phone paired earlier, with [token]. */
+    @Synchronized fun trust(token: String) { tokens += token }
+
+    /** The owner sets this phone's interrupt permission (`play_now`, `ask` …) on the TV. */
+    @Synchronized fun allowInterrupt(level: String) {
+        val you = snapshot["you"]!!.jsonObject
+        val permissions = JsonObject(you["permissions"]!!.jsonObject + ("interrupt" to JsonPrimitive(level)))
+        snapshot = JsonObject(snapshot + ("you" to JsonObject(you + ("permissions" to permissions))))
+    }
+
+    /** The commands the TV took, by id. */
+    val commandIds: List<String> @Synchronized get() = commands.keys.toList()
+
     /** The owner approves the waiting phone on the TV. */
     fun approve() = approved.countDown()
 
@@ -150,7 +169,8 @@ class FakeReceiver : AutoCloseable {
         }).build()
         path == "/api/v1/state" -> ok(snapshot)
         path == "/api/v1/history" -> ok(fixture("history.json"))
-        path == "/api/v1/resolve" -> ok(fixture("resolve.json"))
+        path == "/api/v1/resolve" -> ok(fixture(resolveFixture))
+        path.startsWith("/api/v1/commands/") && path.endsWith("/cancel") -> cancel(path.removeSuffix("/cancel").substringAfterLast('/'))
         path == "/api/v1/commands" && r.method == "POST" -> command(body!!)
         path.startsWith("/api/v1/commands/") && r.method == "GET" ->
             commands[path.substringAfterLast('/')]?.let { ok(it) } ?: error(404, "not_found", "No such command.")
@@ -170,8 +190,10 @@ class FakeReceiver : AutoCloseable {
         val id = b["command_id"]!!.jsonPrimitive.content
         // Idempotent by command_id, as on the TV: a resend never queues twice.
         val result = commands.getOrPut(id) {
-            val queued = b["action"]!!.jsonPrimitive.content == "queue"
-            val status = if (queued) "queued" else "playing"
+            val action = b["action"]!!.jsonPrimitive.content
+            val queued = action == "queue"
+            // Asking waits for someone at the TV; playing now starts at once.
+            val status = when (action) { "queue" -> "queued"; "ask" -> "awaiting_approval"; else -> startStatus }
             if (queued) {
                 val items = snapshot["queue"]!!.jsonObject["items"]!!.jsonArray
                 val item = JsonObject(items.first().jsonObject + mapOf(
@@ -186,6 +208,15 @@ class FakeReceiver : AutoCloseable {
         if (linkDown) return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(result.toString())
             .onResponseBody(SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)).build()
         return ok(result)
+    }
+
+    /** Like the receiver, only a request still waiting on the TV or in the queue can be taken back; anything further along (opening, playing) is a conflict. */
+    private fun cancel(id: String): MockResponse {
+        val c = commands[id] ?: return error(404, "not_found", "No such command.")
+        if (c["status"]!!.jsonPrimitive.content !in setOf("awaiting_approval", "queued")) return error(409, "conflict", "It already started.")
+        commands[id] = JsonObject(c + ("status" to JsonPrimitive("canceled")))
+        emit("command", buildJsonObject { put("command_id", id); put("status", "canceled") })
+        return ok(buildJsonObject { put("ok", true) })
     }
 
     private fun move(b: JsonObject): MockResponse {

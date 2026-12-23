@@ -110,6 +110,10 @@ fun MoreScreen(
     /** The installed version and update state; null hides the App updates row. */
     updateSummary: String? = null,
     onUpdates: () -> Unit = {},
+    quickShare: Boolean = true,
+    shareTvSummary: String? = null,
+    onQuickShare: (Boolean) -> Unit = {},
+    onShareTv: () -> Unit = {},
 ) {
     ScreenScaffold(header = {
         TitleBar("More", nav = null) { IconAction(Icons.Outlined.Settings, "App permissions in Android settings", onSystemSettings) }
@@ -132,6 +136,8 @@ fun MoreScreen(
             PanelDivider()
             ToggleRow("Nearby discovery", "Find TVs on this network", Icons.Outlined.Sensors, nearbyDiscovery, onNearby)
         }
+        Spacer(Modifier.height(26.dp))
+        SharingSection(quickShare, shareTvSummary, onQuickShare, onShareTv)
         Spacer(Modifier.height(26.dp))
         SectionHeader(if (updateSummary != null) "Help & updates" else "Help", color = Cc.Secondary)
         Spacer(Modifier.height(8.dp))

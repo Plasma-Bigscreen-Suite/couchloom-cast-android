@@ -25,6 +25,7 @@ import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.ShareIntake
 import io.github.plasmabigscreensuite.couchloomcast.core.ShareOutcome
+import io.github.plasmabigscreensuite.couchloomcast.core.message
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.media.RemoteSessionService
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorService
@@ -93,7 +94,6 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         discovery = Discovery(this)
         val start = routeFor(intent)
         if (savedInstanceState == null) handleIntent(intent)
-        lifecycleScope.launch { controller.ui.collect { Shortcuts.publishPreferred(this@MainActivity, it.tvs) } }
         // Read once, outside composition: a shortcut opens its screen only when a TV is paired.
         val startRoute = start?.takeIf { controller.ui.value.tvs.isNotEmpty() }
         setContent {
@@ -131,22 +131,17 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
                 when (val out = ShareIntake.evaluate(input)) {
                     is ShareOutcome.Accepted -> {
                         // Sharing shortcut to a specific TV preselects it; the person still reviews on P08.
-                        i.getStringExtra(androidx.core.content.pm.ShortcutManagerCompat.EXTRA_SHORTCUT_ID)?.removePrefix("room-")?.let { id ->
+                        Shortcuts.tvIdOf(i.getStringExtra(androidx.core.content.pm.ShortcutManagerCompat.EXTRA_SHORTCUT_ID))?.let { id ->
                             if (controller.ui.value.tvs.any { it.tvId == id }) controller.selectTv(id)
                         }
                         controller.setPendingShare(out.share)
                         incoming = Incoming.Share(++seq)
                     }
-                    is ShareOutcome.Rejected -> controller.notice(when (out.reason) {
-                        ShareOutcome.Reason.NO_LINK -> "There’s no web link in what you shared."
-                        ShareOutcome.Reason.UNSUPPORTED_TYPE -> "Couchloom Cast can send photos, videos, music and links."
-                        ShareOutcome.Reason.TOO_MANY -> "That’s too many items at once. Share up to ${ShareIntake.MAX_ITEMS}."
-                        ShareOutcome.Reason.TOO_LARGE -> "That file is too large to send."
-                        ShareOutcome.Reason.NOT_CONTENT_URI -> "That app shared a file Couchloom Cast isn’t allowed to read."
-                        ShareOutcome.Reason.EMPTY -> "Nothing was shared."
-                    })
+                    is ShareOutcome.Rejected -> controller.notice(out.reason.message())
                 }
             }
+            // From the quick-share sheet: the preview for the shared link is already open in the controller.
+            ACTION_OPEN_PREVIEW -> incoming = Incoming.Route(Routes.PREVIEW, ++seq)
             ACTION_OPEN_ROOM -> {
                 i.getStringExtra(EXTRA_TV_ID)?.let { id -> if (controller.ui.value.tvs.any { it.tvId == id }) controller.selectTv(id) }
                 incoming = Incoming.Route("home", ++seq)
@@ -223,6 +218,7 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         const val ACTION_SEND_LINK = "io.github.plasmabigscreensuite.couchloomcast.SEND_LINK"
         const val ACTION_OPEN_ROOM = "io.github.plasmabigscreensuite.couchloomcast.OPEN_ROOM"
         const val ACTION_OPEN_MIRROR = "io.github.plasmabigscreensuite.couchloomcast.OPEN_MIRROR"
+        const val ACTION_OPEN_PREVIEW = "io.github.plasmabigscreensuite.couchloomcast.OPEN_PREVIEW"
         const val EXTRA_TV_ID = "tv_id"
         const val PERMISSION_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     }

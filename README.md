@@ -72,6 +72,47 @@ The signer's certificate SHA-256 digest must be:
 
 (CN=Couchloom Cast, RSA 4096; read from the v0.1.1 release with `apksigner verify --print-certs`. CI prints it in the job summary of every release build.) v0.1.0 was published unsigned and cannot be updated to; install v0.1.1 or later by hand once.
 
+## Sharing links to the TV
+
+In any app with a Share button (IMDb, Spotify, Netflix, YouTube, a browser), tap **Share**, then **Cast to TV**. Each paired TV also shows up in the top row of the Sharesheet as a Direct Share target, so you can pick the TV in the same tap.
+
+### Quick share
+
+With **Quick share** on (*More → Sharing*, on by default), a link that needs no choice goes to the TV in that one tap. A small sheet opens over the app you shared from and says what happens on the TV, for example *Opening The Shawshank Redemption (1994) in Stremio TV*. The sheet closes by itself 8 s after the TV confirms. Before then you can:
+
+- **Undo**: cancels the request if the TV hasn't opened it yet, or stops it on the TV if it is playing and the player can stop. If it is already open and can't be stopped, the sheet says so and offers the remote.
+- **Change**: cancels a request the TV is still holding and opens the full preview, where you can pick another player or action.
+
+A link goes straight to the TV only when all of these are true. Otherwise Couchloom Cast opens its preview with the reason and nothing is sent:
+
+1. Quick share is on and the share holds exactly one link.
+2. The TV is known: the Direct Share TV you tapped, your only paired TV, or the **Default TV for sharing** (shown under *Sharing* when two or more TVs are paired; *Ask each time* opens the TV list instead). The TV must not need pairing again.
+3. The TV answers within 6 s.
+4. The TV's resolver found exactly one title, without a problem and without asking to confirm a title match, and has a default player for it.
+5. Your device is allowed to start it: the first of the TV's offered actions that your interrupt level allows (*Play now* if allowed, else *Ask on TV*). Guests and devices the TV blocks always get the preview.
+
+When the TV reports a problem but offers candidates (for example several titles with the same name), the preview lists them as choices; picking one sends it.
+
+Shares with photos, videos or music files still open the app.
+
+### Supported links
+
+The phone keeps the first link in the shared text, removes trailing punctuation, rewrites `spotify:` URIs to `open.spotify.com` and drops tracking parameters (`utm_*`, `fbclid`, `gclid`, `dclid`, `msclkid`, `mc_cid`, `mc_eid`, `igshid`, `igsh`, `si`, `ref_`, `trackId`, `trkid`, `tctx`, `_branch_match_id`, `_branch_referrer`). It reads `EXTRA_TEXT`, then `EXTRA_SUBJECT`, then `EXTRA_TITLE`. What the TV does with the link (from the contract's `share/payloads.json`):
+
+| Links from | On the TV |
+| --- | --- |
+| IMDb title pages (`imdb.com`, `m.imdb.com`) | The title's page in Stremio TV. IMDb person pages are refused with a message. |
+| Netflix, Disney+, Prime Video, Amazon Video, Apple TV, Max, Hulu, JustWatch, Rotten Tomatoes | The title's page in Stremio TV. |
+| TMDB, Trakt, Letterboxd (and `boxd.it`) | The title in Stremio TV when the page names its IMDb id, else a title search offered as a choice. |
+| Spotify (links, `spotify.link`, `spotify:` URIs, tracks, albums, playlists, episodes, shows), Apple Music, Tidal, Deezer, YouTube Music | Played through Music Assistant and Couchside, when Music Assistant has that service. |
+| YouTube (`youtube.com`, `youtu.be`, with start time) | VacuumTube. |
+| Apple Podcasts episodes, Pocket Casts, Overcast | The episode's audio in the video player. |
+| Apple Podcasts shows, RSS feeds | The latest episodes, offered as a choice. |
+| Twitch (channels, videos, clips), Vimeo | The page in the TV's web browser. |
+| Any other web page | The page in the TV's web browser; playback isn't checked. |
+
+Text without a link is refused on the phone with a message, and nothing is sent.
+
 ## Release signing
 
 No signing key is committed and none ever should be. Release builds are signed with the owner's own keystore. Locally, pass it through Gradle properties, kept in `~/.gradle/gradle.properties` or on the command line, never in this repository:
@@ -114,9 +155,9 @@ After the build, CI runs `apksigner verify --print-certs` on the APK. A signed b
 
 The tests run on the JVM in three levels, each in its own directory under `app/src/test/`:
 
-- **unit**: pure Kotlin. Link and start-time parsing (`t=734`, `start=`, `12m14s`), share intent validation, the pairing QR, code entry and pairing state machine, SPKI pin checks, command reconciliation after a lost connection, queue conflicts, and the snapshot and event reducer.
-- **component**: one part with its framework, under Robolectric or with real local sockets. Every screen and the navigation, the app controller, the pinned client and events socket against a local TLS server, the Activity's shares, pickers and permissions, discovery, the Keystore token sealer, the media session, mirroring, QR scanning, file transfer, and the updater (its flow with faked platform edges, the release client against a local server, PackageManager signing info, PackageInstaller sessions, notifications and the WorkManager job).
-- **integration**: the network stack and the app controller against a receiver on loopback that speaks the contract's JSON over real TLS and WebSocket: pair, cast, reconnect and reconcile, queue conflict, file transfer, mirror signalling and revocation; and the updater against a local stand-in for GitHub's release API and downloads.
+- **unit**: pure Kotlin. Link and start-time parsing (`t=734`, `start=`, `12m14s`), share intent validation and every case of the contract's share payloads, the quick share rules, the pairing QR, code entry and pairing state machine, SPKI pin checks, command reconciliation after a lost connection, queue conflicts, and the snapshot and event reducer.
+- **component**: one part with its framework, under Robolectric or with real local sockets. Every screen and the navigation, the app controller, the pinned client and events socket against a local TLS server, the Activity's shares, pickers and permissions, the quick share sheet and its Activity, Direct Share targets, discovery, the Keystore token sealer, the media session, mirroring, QR scanning, file transfer, and the updater (its flow with faked platform edges, the release client against a local server, PackageManager signing info, PackageInstaller sessions, notifications and the WorkManager job).
+- **integration**: the network stack and the app controller against a receiver on loopback that speaks the contract's JSON over real TLS and WebSocket: pair, cast, quick share and undo, reconnect and reconcile, queue conflict, file transfer, mirror signalling and revocation; and the updater against a local stand-in for GitHub's release API and downloads.
 
 CI gates the combined line coverage of the three at 100%. `docs/COVERAGE.md` describes the levels and lists the few files left out (code that needs a real camera or libwebrtc) with the reason for each.
 
@@ -133,7 +174,8 @@ uv run --no-project --with pillow python tools/compare_screens.py
 
 The recorded screens for P01, P02, P04, P05, P08–P15, P17–P19 and P21–P23 are committed in
 `docs/screens/`, with comparison sheets against `design/Phone/` (the design references for those
-screens, copied from couchloom-cast's `design/`). CI renders the screens on every run (into
+screens, copied from couchloom-cast's `design/`). P25–P27 (the quick share sheet, the preview's
+choices and the default TV for sharing) are recorded too; they have no design reference yet. CI renders the screens on every run (into
 `app/build/ci-screens`, kept with the run) but does not compare pixels: Robolectric's native
 graphics renders slightly differently on macOS and Linux (0.3–1.9% of each screen's pixels). `docs/SCREENS.md` maps each
 screen ID to its composable, fixture and test, and lists the remaining differences from the

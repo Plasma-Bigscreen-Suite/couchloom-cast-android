@@ -45,12 +45,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Sharesheet: links and text with links. -->
-            <intent-filter android:label="Cast to TV">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
             <!-- Sharesheet: one photo, video or audio file. -->
             <intent-filter android:label="Cast to TV">
                 <action android:name="android.intent.action.SEND" />
@@ -68,6 +62,19 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Sharesheet: links and text with links. A sheet over the sharing app; the full app opens only to choose. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Couchloom.Share"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden|uiMode">
+            <intent-filter android:label="Cast to TV">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Media3 session that represents the TV's playback (no local decoding). -->

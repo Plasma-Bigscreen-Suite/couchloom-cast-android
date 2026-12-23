@@ -90,7 +90,7 @@ object Routes {
     const val CHOOSE_TV = "choose_tv"; const val OVERRIDE = "override"; const val OFFLINE = "offline"; const val STATUS = "status"
     const val READY = "ready"; const val MUSIC = "music"; const val PHOTOS = "photos"; const val ALBUMS = "albums"; const val PICKER = "picker"
     const val TRANSFER = "transfer"; const val MIRROR = "mirror"; const val HISTORY = "history"; const val TVS = "tvs"; const val HELP = "help"
-    const val TRUST = "trust"; const val SOURCE = "source"; const val UPDATES = "updates"
+    const val TRUST = "trust"; const val SOURCE = "source"; const val UPDATES = "updates"; const val SHARE_TV = "share_tv"
 }
 
 private val NO_UPDATES = kotlinx.coroutines.flow.MutableStateFlow<UpdateUi?>(null)
@@ -319,7 +319,10 @@ fun CouchloomNav(
                     onTvs = { go(Routes.TVS) }, onHistory = { go(Routes.HISTORY) }, onMirror = { go(Routes.MIRROR) },
                     onPrivate = controller::setPrivateSession, onMediaControls = { controller.setSetting("media_controls", it) },
                     onNearby = { controller.setSetting("nearby_discovery", it) }, onSetup = { go(Routes.HELP) }, onSystemSettings = host::openAppSettings,
-                    onDest = ::tab, updateSummary = update?.let { UpdateText.summary(it, now, ZoneId.systemDefault()) }, onUpdates = { go(Routes.UPDATES) })
+                    onDest = ::tab, updateSummary = update?.let { UpdateText.summary(it, now, ZoneId.systemDefault()) }, onUpdates = { go(Routes.UPDATES) },
+                    quickShare = ui.settings.quickShare,
+                    shareTvSummary = if (ui.tvs.size > 1) ui.tvs.firstOrNull { it.tvId == ui.settings.shareTvId }?.name ?: "Ask each time" else null,
+                    onQuickShare = controller::setQuickShareOn, onShareTv = { go(Routes.SHARE_TV) })
             }
             composable(Routes.UPDATES) {
                 val u = update ?: return@composable
@@ -342,11 +345,14 @@ fun CouchloomNav(
                 val p = ui.preview
                 if (p == null) { PopIfOnTop(nav, it); return@composable }
                 val c = p.resolve?.candidates?.getOrNull(p.candidate)
+                val problem = p.resolve?.problem?.takeIf { !p.choiceMade }
                 PreviewScreen(
                     PreviewModel(p.tvName, c, c?.players?.firstOrNull { it.id == p.player }?.name, p.startTimeOn,
                         ui.snapshot?.you?.permissions?.interrupt ?: "ask", p.loading,
-                        p.resolve?.problem?.message ?: p.error?.takeIf { it != "offline" }, p.error == "offline", p.sending,
-                        ambiguous = if (p.resolve?.ambiguous == true) p.resolve.candidates.size else 0),
+                        problem?.message ?: p.error?.takeIf { it != "offline" }, p.error == "offline", p.sending,
+                        ambiguous = if (p.resolve?.ambiguous == true && !p.choiceMade) p.resolve.candidates.size else 0,
+                        choices = if (problem != null) p.resolve?.candidates.orEmpty() else emptyList()),
+                    onChoose = controller::chooseCandidate,
                     onClose = { controller.closePreview(); nav.popBackStack() }, onTv = { go(Routes.CHOOSE_TV) }, onPlayer = { go(Routes.OVERRIDE) },
                     onStartTime = controller::setStartTimeOn, onAction = { a -> controller.send(a) { afterSend(it) } },
                     onRetry = { controller.retryConnection(); p.link?.let { controller.previewLink(p.tvId, it.url) } },
@@ -479,6 +485,11 @@ fun CouchloomNav(
                     onWake = { controller.notice("Wake is granted on the TV under Phone permissions.") },
                     onPreferred = { on -> ui.activeTvId?.let { if (on) controller.setPreferred(it) } },
                     onForget = { controller.forget(it) }, onPair = { go(Routes.FIND) }, onBack = { nav.popBackStack() })
+            }
+            composable(Routes.SHARE_TV) {
+                ShareTvScreen(ui.tvs.map { t -> TvChoice(t.tvId, t.name, if (t.revoked || t.identityChanged) "Needs pairing again" else "Paired",
+                    t.tvId == ui.settings.shareTvId, false) }, askEachTime = ui.tvs.none { it.tvId == ui.settings.shareTvId },
+                    onPick = { controller.setShareTv(it); nav.popBackStack() }, onBack = { nav.popBackStack() })
             }
             composable(Routes.HELP) {
                 SetupHelpScreen(host.version, host.canPinShortcuts(), onPinRemote = host::pinRemote, onPinLink = host::pinLink,

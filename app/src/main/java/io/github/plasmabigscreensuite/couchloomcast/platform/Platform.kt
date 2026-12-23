@@ -37,6 +37,7 @@ object ShareIntents {
             text = text,
             subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
             items = uris.map { SharedItem(it.toString(), null, null, null) },
+            title = intent.getCharSequenceExtra(Intent.EXTRA_TITLE)?.toString(),
         )
     }
 
@@ -78,21 +79,29 @@ object Shortcuts {
 
     fun pinRoom(context: Context, tv: PairedTv) = ShortcutManagerCompat.requestPinShortcut(context, room(context, tv), null)
 
-    private fun room(context: Context, tv: PairedTv) =
-        ShortcutInfoCompat.Builder(context, "room-${tv.tvId}").setShortLabel(tv.name.take(24)).setLongLabel("Cast to ${tv.name}")
+    private fun room(context: Context, tv: PairedTv, rank: Int = 0) =
+        ShortcutInfoCompat.Builder(context, "room-${tv.tvId}").setRank(rank).setShortLabel(tv.name.take(24)).setLongLabel("Cast to ${tv.name}")
             .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_tv))
             .setIntent(open(context, MainActivity.ACTION_OPEN_ROOM, tv.tvId))
             .setCategories(setOf(SHARE_CATEGORY))
             .setLongLived(true)
             .build()
 
-    /** Sharing shortcut so the preferred TV can appear as a direct target in the Sharesheet. */
-    fun publishPreferred(context: Context, tvs: List<PairedTv>) {
-        val pref = tvs.firstOrNull { it.preferred && !it.revoked && !it.identityChanged }
+    /**
+     * Every usable paired TV as a long-lived sharing shortcut, the preferred one first, so each appears
+     * as a direct-share target at the top of the Sharesheet. TVs that are gone are taken out of the
+     * system's long-lived cache too.
+     */
+    fun publishShareTargets(context: Context, tvs: List<PairedTv>) {
+        val usable = tvs.filter { !it.revoked && !it.identityChanged }.sortedByDescending { it.preferred }
+        val shown = usable.take(ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtLeast(1))
         runCatching {
-            ShortcutManagerCompat.removeAllDynamicShortcuts(context)
-            if (pref != null) ShortcutManagerCompat.pushDynamicShortcut(context, room(context, pref))
+            val gone = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { id -> shown.none { id == "room-${it.tvId}" } }
+            ShortcutManagerCompat.setDynamicShortcuts(context, shown.mapIndexed { i, tv -> room(context, tv, i) })
+            if (gone.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, gone)
         }
     }
 
+    /** The TV a direct-share target stands for. */
+    fun tvIdOf(shortcutId: String?): String? = shortcutId?.takeIf { it.startsWith("room-") }?.removePrefix("room-")
 }

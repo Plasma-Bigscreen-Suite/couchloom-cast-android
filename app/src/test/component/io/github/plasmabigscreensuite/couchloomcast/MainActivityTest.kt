@@ -15,6 +15,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -193,6 +194,19 @@ class MainActivityTest {
         deliver(share("https://example.com/v").putExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID, "room-${tv.tvId}"))
         assertEquals(tv.tvId, ui.activeTvId)
         heading("Preview").assertExists()
+    }
+
+    @Test fun theQuickShareSheetHandsOverItsPreview() {
+        val tv = app.pair()
+        app.controller.previewLink(tv.tvId, "https://www.youtube.com/watch?v=ALPINELIGHT")
+        idle()
+        launch(Intent(MainActivity.ACTION_OPEN_PREVIEW))
+        heading("Preview").assertExists()
+        rule.onNodeWithText("Ask on TV").assertExists()
+        // Closing it lands on Home, not outside the app.
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Close")).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Send to TV".uppercase()).assertExists()
     }
 
     @Test fun sharedFilesGoToTheSourcePicker() {

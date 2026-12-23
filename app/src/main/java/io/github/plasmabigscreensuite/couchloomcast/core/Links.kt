@@ -70,16 +70,19 @@ data class SharedLink(val url: String, val host: String, val startTime: Double?)
 
 object LinkValidator {
     const val MAX_URL_LENGTH = 2048
-    private val urlPattern = Regex("""https?://[^\s<>"'`]+""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""https?://[^\s<>"'`]+|(?<![A-Za-z0-9])spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]{1,64})""", RegexOption.IGNORE_CASE)
     private val trailing = charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '»', '…')
 
-    /** Extracts every http(s) link from shared text, deduplicated in order, each validated. */
+    /**
+     * Extracts every http(s) link from shared text, deduplicated in order, each validated and cleaned
+     * ([LinkCleaner]). `spotify:<type>:<id>` URIs become their open.spotify.com page.
+     */
     fun extract(text: String?): List<SharedLink> {
         if (text.isNullOrBlank()) return emptyList()
         val bounded = if (text.length > 16_384) text.substring(0, 16_384) else text
         return urlPattern.findAll(bounded)
-            .map { trimTrailing(it.value) }
-            .mapNotNull { validate(it) }
+            .map { m -> if (m.groupValues[1].isEmpty()) trimTrailing(m.value) else "https://open.spotify.com/${m.groupValues[1].lowercase()}/${m.groupValues[2]}" }
+            .mapNotNull { validate(LinkCleaner.clean(it)) }
             .distinctBy { it.url }
             .take(20)
             .toList()
@@ -108,5 +111,35 @@ object LinkValidator {
         if (host.isEmpty() || host.length > 253) return null
         if (uri.port != -1 && (uri.port < 1 || uri.port > 65535)) return null
         return SharedLink(url = s, host = host, startTime = StartTime.fromUrl(s))
+    }
+}
+
+/**
+ * Removes tracking parameters (couchloom-cast `protocol/fixtures/share/payloads.json`,
+ * `tracking_parameters`) from a link's query. Every other parameter keeps its order and its raw
+ * encoding; the fragment is kept.
+ */
+object LinkCleaner {
+    /** Exact parameter names; `utm_` is a prefix. */
+    val tracking: List<String> = listOf(
+        "utm_*", "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid", "igsh", "si", "ref_",
+        "trackId", "trkid", "tctx", "_branch_match_id", "_branch_referrer",
+    )
+    private val exact = tracking.filterNot { it.endsWith("*") }.map { it.lowercase() }.toSet()
+    private val prefixes = tracking.filter { it.endsWith("*") }.map { it.dropLast(1).lowercase() }
+
+    fun isTracking(name: String): Boolean {
+        val n = name.lowercase()
+        return n in exact || prefixes.any { n.startsWith(it) }
+    }
+
+    fun clean(url: String): String {
+        val q = url.indexOf('?')
+        val hash = url.indexOf('#')
+        if (q < 0 || (hash in 0 until q)) return url
+        val end = if (hash < 0) url.length else hash
+        val kept = url.substring(q + 1, end).split('&').filter { it.isNotEmpty() && !isTracking(it.substringBefore('=')) }
+        val query = if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
+        return url.substring(0, q) + query + url.substring(end)
     }
 }

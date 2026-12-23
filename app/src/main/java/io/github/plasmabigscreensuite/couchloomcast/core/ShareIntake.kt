@@ -10,6 +10,8 @@ data class ShareInput(
     val text: String?,
     val subject: String?,
     val items: List<SharedItem>,
+    /** EXTRA_TITLE: some apps put the link only here. */
+    val title: String? = null,
 )
 
 /** One stream. [uri] is a content:// URI with a temporary read grant; never persisted. */
@@ -54,10 +56,20 @@ object ShareIntake {
             if (typed.any { (it.size ?: 0) > MAX_FILE_BYTES }) return ShareOutcome.Rejected(ShareOutcome.Reason.TOO_LARGE)
             return ShareOutcome.Accepted(PendingShare.Files(typed))
         }
-        val text = listOfNotNull(input.text, input.subject).joinToString("\n")
+        val text = listOfNotNull(input.text, input.subject, input.title).joinToString("\n")
         if (text.isBlank()) return ShareOutcome.Rejected(ShareOutcome.Reason.EMPTY)
         val links = LinkValidator.extract(text)
         if (links.isEmpty()) return ShareOutcome.Rejected(ShareOutcome.Reason.NO_LINK)
         return ShareOutcome.Accepted(PendingShare.Links(links))
     }
+}
+
+/** What the person reads when a share is refused. */
+fun ShareOutcome.Reason.message(): String = when (this) {
+    ShareOutcome.Reason.NO_LINK -> "There’s no web link in what you shared."
+    ShareOutcome.Reason.UNSUPPORTED_TYPE -> "Couchloom Cast can send photos, videos, music and links."
+    ShareOutcome.Reason.TOO_MANY -> "That’s too many items at once. Share up to ${ShareIntake.MAX_ITEMS}."
+    ShareOutcome.Reason.TOO_LARGE -> "That file is too large to send."
+    ShareOutcome.Reason.NOT_CONTENT_URI -> "That app shared a file Couchloom Cast isn’t allowed to read."
+    ShareOutcome.Reason.EMPTY -> "Nothing was shared."
 }

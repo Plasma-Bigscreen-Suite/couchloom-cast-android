@@ -6,16 +6,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.content.edit
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.Serializable
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 
 /** Seals device tokens. Production uses an Android Keystore key that never leaves secure hardware. */
 interface TokenSealer {
@@ -115,6 +115,10 @@ class Settings(private val prefs: SharedPreferences) {
         val lockScreenDetails: Boolean = false,
         val nearbyDiscovery: Boolean = true,
         val privateSession: Boolean = false,
+        /** Send a shared link at once when there is nothing to choose. */
+        val quickShare: Boolean = true,
+        /** The TV shares go to when several are paired; null: ask each time. */
+        val shareTvId: String? = null,
     )
 
     private val state = MutableStateFlow(read())
@@ -125,10 +129,17 @@ class Settings(private val prefs: SharedPreferences) {
         lockScreenDetails = prefs.getBoolean("lock_screen_details", false),
         nearbyDiscovery = prefs.getBoolean("nearby_discovery", true),
         privateSession = prefs.getBoolean("private_session", false),
+        quickShare = prefs.getBoolean("quick_share", true),
+        shareTvId = prefs.getString("share_tv_id", null),
     )
 
     fun set(key: String, value: Boolean) {
         prefs.edit { putBoolean(key, value) }
+        state.value = read()
+    }
+
+    fun setString(key: String, value: String?) {
+        prefs.edit { if (value == null) remove(key) else putString(key, value) }
         state.value = read()
     }
 
