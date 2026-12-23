@@ -22,6 +22,7 @@ import io.github.plasmabigscreensuite.couchloomcast.CouchloomApplication
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.R
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorRateControl
@@ -216,6 +217,7 @@ class MirrorService : Service() {
             t.setFloor(next.floorKbps)
             follow()
         }
+        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, MirrorDetails.line(now, sample))
         val controller = (application as CouchloomApplication).controller
         if (controller.ui.value.mirror.detailsOpen) controller.mirrorMeasured(connection, now, sample)
         sample = now

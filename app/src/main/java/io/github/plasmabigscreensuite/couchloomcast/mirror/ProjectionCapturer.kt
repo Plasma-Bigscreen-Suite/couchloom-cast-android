@@ -6,6 +6,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.view.Surface
 import io.github.plasmabigscreensuite.couchloomcast.core.FramePacer
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorMeter
 import org.webrtc.CapturerObserver
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.ThreadUtils
@@ -23,7 +24,7 @@ import org.webrtc.VideoSink
  * stay textures up to the encoder. [FramePacer] decides which go on, and when a still picture is
  * sent again.
  */
-class ProjectionCapturer(private val projection: MediaProjection) : VideoCapturer, VideoSink {
+class ProjectionCapturer(private val projection: MediaProjection, private val meter: MirrorMeter) : VideoCapturer, VideoSink {
     private var helper: SurfaceTextureHelper? = null
     private var observer: CapturerObserver? = null
     private var display: VirtualDisplay? = null
@@ -43,7 +44,7 @@ class ProjectionCapturer(private val projection: MediaProjection) : VideoCapture
 
     override fun startCapture(width: Int, height: Int, framerate: Int) {
         val h = helper!!
-        pacer = FramePacer(framerate)
+        pacer = FramePacer(framerate, meter)
         ThreadUtils.invokeAtFrontUninterruptibly(h.handler) {
             h.setTextureSize(width, height)
             val s = Surface(h.surfaceTexture).also { surface = it }

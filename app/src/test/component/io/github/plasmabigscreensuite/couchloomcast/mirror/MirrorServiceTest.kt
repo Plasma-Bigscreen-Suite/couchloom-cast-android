@@ -364,6 +364,19 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertEquals(calls, app.transport.calls.size)
     }
 
+    @Test fun theLogHasTheNumbersOfEachSecondOnlyWhenAskedFor() {
+        fun lines() = org.robolectric.shadows.ShadowLog.getLogsForTag("CouchloomMirror").filter { it.msg.startsWith("second ") }.map { it.msg }
+        live()
+        var seconds = 0
+        app.transport.stats = { report(++seconds) }
+        waitFor(2)
+        assertEquals(emptyList<String>(), lines())
+        org.robolectric.shadows.ShadowLog.setLoggable("CouchloomMirror", android.util.Log.DEBUG)
+        waitFor(2)
+        assertEquals(2, lines().size)
+        assertTrue(lines().last(), " encoded=30 sent_kbps=2000 " in lines().last())
+    }
+
     @Test fun aReportThatArrivesAfterTheStopIsDropped() {
         live()
         app.transport.stats = { app.transport.listener.revoked(); report(1, loss = 0.9) }

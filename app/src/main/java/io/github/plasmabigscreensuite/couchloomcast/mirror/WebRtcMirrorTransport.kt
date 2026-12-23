@@ -7,14 +7,15 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.util.Log
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorMeter
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorRateControl
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
 import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudioSender
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
-import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
+import org.webrtc.HardwareVideoEncoderFactory
 import org.webrtc.IceCandidate
 import org.webrtc.Logging
 import org.webrtc.MediaConstraints
@@ -28,6 +29,7 @@ import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.SoftwareVideoEncoderFactory
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
@@ -60,6 +62,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
     private var sender: RtpSender? = null
     private var plan: MirrorPlan? = null
     private var listener: MirrorTransport.Listener? = null
+    private val meter = MirrorMeter()
     private val projectionEvents = object : MediaProjection.Callback() {
         override fun onStop() { listener?.revoked() }
         override fun onCapturedContentResize(width: Int, height: Int) { listener?.contentSize(width, height) }
@@ -74,7 +77,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
         val e = EglBase.create().also { egl = it }
         val f = PeerConnectionFactory.builder()
             // The phone's hardware encoders, with libwebrtc's software ones behind them.
-            .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))
+            .setVideoEncoderFactory(MirrorEncoderFactory(HardwareVideoEncoderFactory(e.eglBaseContext, true, true), SoftwareVideoEncoderFactory(), meter))
             // Never used to show anything, but libwebrtc aborts the process when it sets up the
             // section's receive side without one.
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(e.eglBaseContext))
@@ -93,7 +96,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
             projection = shared
             // Android 14+: the callback must be registered before the virtual display is created.
             shared.registerCallback(projectionEvents, h.handler)
-            val cap = ProjectionCapturer(shared).also { capturer = it }
+            val cap = ProjectionCapturer(shared, meter).also { capturer = it }
             cap.initialize(h, context.applicationContext, src.capturerObserver)
             cap.startCapture(width, height, plan.fps)
         } catch (error: RuntimeException) {
@@ -167,7 +170,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
 
     override fun stats(result: (List<MirrorStat>) -> Unit) {
         val s = sender ?: return
-        pc?.getStats(s) { report -> result(report.statsMap.values.map { MirrorStat(it.type, it.id, it.members) }) }
+        pc?.getStats(s) { report -> result(report.statsMap.values.map { MirrorStat(it.type, it.id, it.members) } + MirrorStat(MirrorStat.METER, MirrorStat.METER, mapOf("line" to meter.take()))) }
     }
 
     override fun applyAnswer(sdp: String) {

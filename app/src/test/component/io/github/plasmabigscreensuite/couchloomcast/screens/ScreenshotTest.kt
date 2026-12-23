@@ -288,8 +288,8 @@ class ScreenshotTest {
     @Test fun p28MirrorQuality() = shot("P28-mirroring-quality") { MirrorQualityScreen(MirrorProfile.AUTO) }
 
     @Test fun p29MirrorDetails() = shot("P29-mirroring-details") {
-        val phone = MirrorSample(10.0, "H264", "c2.exynos.h264.encoder", 576, 1280, 576, 1280, 300, 298, 2_500_000, 3, 0.0, 0.004, 0.012, 9, "none")
-        val now = phone.copy(at = 11.0, captured = 330, encoded = 328, bytes = 2_900_000)
+        val phone = MirrorSample(10.0, "H264", "c2.exynos.h264.encoder", 576, 1280, 576, 1280, 300, 298, 2_500_000, 3, 0.0, 0.004, 0.012, 9, "none", target = 4_000_000.0, qpSum = 7450)
+        val now = phone.copy(at = 11.0, captured = 330, encoded = 328, bytes = 2_900_000, qpSum = 8200)
         Column(Modifier.padding(20.dp)) { MirrorDetailsPanel(true, MirrorDetails.sections("CONNECTED", now, phone, null).take(1)) {} }
     }
 

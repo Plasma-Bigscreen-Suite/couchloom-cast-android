@@ -4,7 +4,12 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** One entry of WebRTC's statistics report: its type (`outbound-rtp`, …), id and members. */
-data class MirrorStat(val type: String, val id: String, val members: Map<String, Any?>)
+data class MirrorStat(val type: String, val id: String, val members: Map<String, Any?>) {
+    companion object {
+        /** The app's own entry next to WebRTC's: `line` is [MirrorMeter.take]. */
+        const val METER = "mirror-meter"
+    }
+}
 
 /** The phone's side of a mirror at one moment. Null is not measured; counters run from the start. */
 data class MirrorSample(
@@ -26,6 +31,12 @@ data class MirrorSample(
     /** How many reports with a round trip the TV has sent: tells a new report from a repeated one. */
     val reports: Long? = null,
     val limitedBy: String? = null,
+    /** Bits a second the encoder should make. */
+    val target: Double? = null,
+    /** The encoder's quantizers added up: low is fine detail, high is coarse. */
+    val qpSum: Long? = null,
+    /** [MirrorMeter.take]'s line. */
+    val meter: String? = null,
 ) {
     companion object {
         /** Reads the video stream out of a statistics report; an audio stream next to it is not mixed in. */
@@ -46,6 +57,8 @@ data class MirrorSample(
                 jitter = double(remote["jitter"]), rtt = double(remote["roundTripTime"]),
                 reports = long(remote["roundTripTimeMeasurements"]),
                 limitedBy = out["qualityLimitationReason"] as? String,
+                target = double(out["targetBitrate"]), qpSum = long(out["qpSum"]),
+                meter = stats.firstOrNull { it.type == MirrorStat.METER }?.members?.get("line") as? String,
             )
         }
 
@@ -64,12 +77,7 @@ object MirrorDetails {
 
     /** [previous] is the sample before [now]: rates are what changed between the two. */
     fun sections(connection: String?, now: MirrorSample, previous: MirrorSample?, tv: MirrorTvStats?): List<Section> {
-        val seconds = previous?.let { now.at - it.at }?.takeIf { it > 0 }
-        fun rate(of: (MirrorSample) -> Long?): Double? {
-            val a = previous?.let(of) ?: return null
-            val b = of(now) ?: return null
-            return if (seconds == null || b < a) null else (b - a) / seconds
-        }
+        fun rate(of: (MirrorSample) -> Long?) = rate(now, previous, of)
         val phone = Section("Phone", listOf(
             Row("Connection", words(connection)),
             Row("Video format", now.codec ?: MISSING),
@@ -79,6 +87,8 @@ object MirrorDetails {
             Row("Captured", fps(rate { it.captured })),
             Row("Encoded", fps(rate { it.encoded })),
             Row("Bitrate", bitrate(rate { it.bytes }?.times(8))),
+            Row("Bitrate asked for", bitrate(now.target)),
+            Row("Compression", quantizer(now, previous)?.let { "$it (lower is sharper)" } ?: MISSING),
             Row("Packets lost", now.packetsLost?.toString() ?: MISSING),
             Row("Jitter", millis(now.jitter)),
             Row("Round trip", millis(now.rtt)),
@@ -99,6 +109,31 @@ object MirrorDetails {
             Row("Sound", words(tv?.audio?.state)),
         ))
         return listOf(phone, screen)
+    }
+
+    /**
+     * One second in numbers for the log (`adb shell setprop log.tag.CouchloomMirror DEBUG`): no
+     * names, no addresses, nothing of the screen. `?` is not measured.
+     */
+    fun line(now: MirrorSample, previous: MirrorSample?): String {
+        fun per(of: (MirrorSample) -> Long?) = rate(now, previous, of)?.roundToInt() ?: "?"
+        return "second encoder=${now.encoder ?: "?"} size=${now.sentWidth ?: "?"}x${now.sentHeight ?: "?"} in=${per { it.captured }} encoded=${per { it.encoded }} " +
+            "sent_kbps=${per { s -> s.bytes?.let { it * 8 / 1000 } }} qp_avg=${quantizer(now, previous) ?: "?"} limited=${now.limitedBy ?: "?"} " +
+            "loss=${now.fractionLost ?: "?"} rtt_ms=${now.rtt?.let { (it * 1000).roundToInt() } ?: "?"} ${now.meter.orEmpty()}".trimEnd()
+    }
+
+    /** What a counter grew by a second between two samples; null when that was not measured. */
+    private fun rate(now: MirrorSample, previous: MirrorSample?, of: (MirrorSample) -> Long?): Double? {
+        val a = previous?.let(of) ?: return null
+        val b = of(now) ?: return null
+        val seconds = now.at - previous.at
+        return if (seconds <= 0 || b < a) null else (b - a) / seconds
+    }
+
+    /** The mean quantizer of the frames between two samples. */
+    private fun quantizer(now: MirrorSample, previous: MirrorSample?): Int? {
+        val frames = rate(now, previous) { it.encoded }?.takeIf { it > 0 } ?: return null
+        return rate(now, previous) { it.qpSum }?.let { (it / frames).roundToInt() }
     }
 
     /** `c2.exynos.h264.encoder` is hardware; Android's own `c2.android.*` and WebRTC's libraries are not. */

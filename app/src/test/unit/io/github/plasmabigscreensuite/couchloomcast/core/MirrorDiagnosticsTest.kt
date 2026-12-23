@@ -41,6 +41,24 @@ class MirrorDiagnosticsTest {
         assertEquals("Network", phone["Held back by"])
     }
 
+    @Test fun theEncodersTargetAndSharpnessAreShown() {
+        val measured = MirrorSample.of(stats.map { if (it.id == "OV") it.copy(members = it.members + mapOf("targetBitrate" to 4_000_000.0, "qpSum" to BigInteger("990"))) else it }, 10.0)
+        val later = measured.copy(at = 11.0, encoded = 100, qpSum = 1100)
+        val phone = values(MirrorDetails.sections(null, later, measured, null), "Phone")
+        assertEquals("4.0 Mbit/s", phone["Bitrate asked for"])
+        assertEquals("11 (lower is sharper)", phone["Compression"])
+        // No frame in between has no quality.
+        assertEquals(MirrorDetails.MISSING, values(MirrorDetails.sections(null, measured.copy(at = 11.0), measured, null), "Phone")["Compression"])
+    }
+
+    @Test fun aSecondIsOneLineOfNumbers() {
+        val meter = MirrorStat(MirrorStat.METER, MirrorStat.METER, mapOf("line" to "new=5 again=1"))
+        val first = MirrorSample.of(stats + meter, 10.0).copy(qpSum = 100)
+        val now = first.copy(at = 11.0, captured = 130, encoded = 95, bytes = 2_000_000, qpSum = 155)
+        assertEquals("second encoder=c2.exynos.h264.encoder size=576x1280 in=30 encoded=5 sent_kbps=8000 qp_avg=11 limited=bandwidth loss=0.01 rtt_ms=12 new=5 again=1", MirrorDetails.line(now, first))
+        assertEquals("second encoder=? size=?x? in=? encoded=? sent_kbps=? qp_avg=? limited=? loss=? rtt_ms=?", MirrorDetails.line(MirrorSample(1.0), null))
+    }
+
     @Test fun nothingIsInventedForWhatIsNotMeasured() {
         fun phone(now: MirrorSample, before: MirrorSample?) = values(MirrorDetails.sections(null, now, before, null), "Phone")
         assertTrue(MirrorDetails.sections(null, MirrorSample(1.0), null, null).flatMap { it.rows }.all { it.value == MirrorDetails.MISSING })

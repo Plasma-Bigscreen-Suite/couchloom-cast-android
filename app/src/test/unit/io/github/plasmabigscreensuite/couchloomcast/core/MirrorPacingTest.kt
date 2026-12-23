@@ -75,4 +75,15 @@ class MirrorPacingTest {
         pacer.changed(20 * second)
         assertTrue(pacer.repeats(20 * second, 20 * second + 200 * ms).isNotEmpty())
     }
+
+    @Test fun thePicturesAreCounted() {
+        val meter = MirrorMeter()
+        val pacer = FramePacer(30, meter)
+        pacer.changed(0)
+        pacer.changed(8 * ms)
+        // The one left out is owed and goes on as new; after that the same picture is sent again.
+        assertTrue(pacer.repeat(34 * ms))
+        assertTrue(pacer.repeat(second))
+        assertTrue(meter.take().startsWith("new=2 again=1 left_out=1 "))
+    }
 }

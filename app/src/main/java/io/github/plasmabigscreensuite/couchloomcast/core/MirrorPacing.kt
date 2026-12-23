@@ -13,7 +13,7 @@ package io.github.plasmabigscreensuite.couchloomcast.core
  *
  * Times are nanoseconds of one monotonic clock.
  */
-class FramePacer(fps: Int) {
+class FramePacer(fps: Int, private val meter: MirrorMeter = MirrorMeter()) {
     private val interval = 1_000_000_000L / fps
     /** When the next frame's turn is; null before the first one. */
     private var due: Long? = null
@@ -23,7 +23,8 @@ class FramePacer(fps: Int) {
     /** A new picture arrived at [now]; true: encode it, false: skip it. */
     fun changed(now: Long): Boolean {
         repeats = 0
-        if (now < (due ?: now) - SLACK) { owed = true; return false }
+        if (now < (due ?: now) - SLACK) { owed = true; meter.skipped(); return false }
+        meter.fresh()
         sent(now)
         return true
     }
@@ -31,7 +32,7 @@ class FramePacer(fps: Int) {
     /** The timer ran at [now]; true: send the current picture again. */
     fun repeat(now: Long): Boolean {
         if (due == null || now < next(now)) return false
-        if (!owed) repeats++
+        if (owed) meter.fresh() else { repeats++; meter.again() }
         sent(now)
         return true
     }
