@@ -295,6 +295,8 @@ data class PreviewModel(
     val offline: Boolean,
     val sending: Boolean,
     val ambiguous: Int = 0,
+    /** The TV's choices that came with its [problem]: the person picks one (P26). */
+    val choices: List<Candidate> = emptyList(),
 )
 
 /** P08 Media preview. Labels follow the sender's real permission. */
@@ -307,7 +309,9 @@ fun PreviewScreen(
     onStartTime: (Boolean) -> Unit = {},
     onAction: (String) -> Unit = {},
     onRetry: () -> Unit = {},
+    onChoose: (Int) -> Unit = {},
 ) {
+    if (!m.loading && m.choices.isNotEmpty()) return PreviewChoices(m, onChoose, onClose)
     val c = m.candidate
     val primary = c?.let { ActionLabels.primary(it.actions, m.interrupt) }
     val canQueue = c != null && ActionLabels.canQueue(c.actions, m.interrupt)
@@ -389,6 +393,43 @@ fun PreviewScreen(
             }
         }
         c.notes.forEach { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.Info) }
+    }
+}
+
+/** P26: the TV's problem with what it can open instead; nothing is sent until the person picks one. */
+@Composable
+private fun PreviewChoices(m: PreviewModel, onChoose: (Int) -> Unit, onClose: () -> Unit) {
+    ScreenScaffold(header = { TitleBar("Preview", NavIcon.Close, onClose) }) {
+        Spacer(Modifier.height(14.dp))
+        Panel(modifier = Modifier.border(1.dp, Cc.Warning.copy(alpha = 0.3f), RoundedCornerShape(Cc.PanelRadius))) {
+            Row(Modifier.padding(18.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                Icon(Icons.Outlined.WarningAmber, null, Modifier.size(24.dp), tint = Cc.Warning)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(m.problem ?: "", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Nothing was sent. Choose what to open on ${m.tvName}.", style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        SectionHeader("Choose one")
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            m.choices.forEachIndexed { i, c ->
+                val player = c.players.firstOrNull { it.default } ?: c.players.firstOrNull()
+                Panel {
+                    MediaRow(c.media.title, listOfNotNull(c.media.subtitle, c.media.source).joinToString("  ·  "), c.media.artwork,
+                        modifier = Modifier.padding(horizontal = 16.dp), onClick = { onChoose(i) },
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Choose ${c.media.title}", tint = Cc.Mint) })
+                    (c.notes.firstOrNull() ?: player?.let { "Opens in ${it.name}" })?.let {
+                        PanelDivider()
+                        InfoNote(it, if (player?.verified == false) Icons.Outlined.Language else Icons.Outlined.SmartDisplay,
+                            Modifier.padding(16.dp), tint = Cc.Secondary)
+                    }
+                }
+            }
+        }
     }
 }
 

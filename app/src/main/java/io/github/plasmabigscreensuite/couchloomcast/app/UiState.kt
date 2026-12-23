@@ -2,6 +2,8 @@ package io.github.plasmabigscreensuite.couchloomcast.app
 
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
+import io.github.plasmabigscreensuite.couchloomcast.core.Media
+import io.github.plasmabigscreensuite.couchloomcast.core.QuickShare
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
@@ -41,7 +43,29 @@ data class PreviewUi(
     val sending: Boolean = false,
     /** Created once per intent; every retry of this preview uses it. */
     val commandId: String,
+    /** The person picked one of the choices the TV offered with its problem. */
+    val choiceMade: Boolean = false,
 )
+
+/** Quick share: a shared link on its way to the TV, shown on the share sheet. */
+data class QuickShareUi(
+    val phase: Phase,
+    val url: String = "",
+    val tvId: String? = null,
+    val tvName: String? = null,
+    /** Why the full app takes over ([Phase.REVIEW]). */
+    val reason: QuickShare.Reason? = null,
+    /** On review: the preview is already resolved, so the app opens it rather than taking the share again. */
+    val opensPreview: Boolean = false,
+    val commandId: String? = null,
+    val action: String? = null,
+    val media: Media? = null,
+    val playerName: String? = null,
+    /** A refusal, a failure, or why Undo couldn't work. */
+    val message: String? = null,
+) {
+    enum class Phase { CONNECTING, CHECKING, SENDING, SENT, REVIEW, REFUSED, FAILED, UNDOING, UNDONE, STOPPED, CANT_UNDO }
+}
 
 data class TransferUi(
     val tvId: String,
@@ -90,6 +114,7 @@ data class AppUi(
     val mirror: MirrorUi = MirrorUi(),
     val history: HistoryUi = HistoryUi(),
     val notice: String? = null,
+    val quick: QuickShareUi? = null,
     val settings: Settings.Values = Settings.Values(),
 ) {
     val activeTv: PairedTv? get() = tvs.firstOrNull { it.tvId == activeTvId }

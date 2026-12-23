@@ -17,6 +17,7 @@ import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.net.await
 import io.github.plasmabigscreensuite.couchloomcast.net.PinnedClients
+import io.github.plasmabigscreensuite.couchloomcast.platform.Shortcuts
 import io.github.plasmabigscreensuite.couchloomcast.store.KeystoreSealer
 import io.github.plasmabigscreensuite.couchloomcast.store.Settings
 import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
@@ -34,6 +35,10 @@ import io.github.plasmabigscreensuite.couchloomcast.update.unknownSourcesIntent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.Request
@@ -51,6 +56,11 @@ open class CouchloomApplication : Application() {
         store = TvStore(getSharedPreferences("tvs", MODE_PRIVATE), newSealer())
         controller = AppController(scope, store, Settings.of(this), ContentSourceReader(contentResolver), ::deviceName, ::newApi)
         updater = newUpdater()
+        // Each usable TV is a direct-share target; kept in step as TVs are paired, renamed or removed.
+        store.tvs.map { list -> list.map { listOf(it.tvId, it.name, it.preferred, it.revoked, it.identityChanged) } }
+            .distinctUntilChanged()
+            .onEach { Shortcuts.publishShareTargets(this, store.tvs.value) }
+            .launchIn(scope)
     }
 
     /** Release builds update themselves from GitHub; debug builds (another key) never do. */

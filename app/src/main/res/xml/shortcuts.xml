@@ -22,9 +22,13 @@
             android:targetPackage="io.github.plasmabigscreensuite.couchloomcast"
             android:targetClass="io.github.plasmabigscreensuite.couchloomcast.MainActivity" />
     </shortcut>
-    <!-- Direct share: the preferred TV is published as a sharing shortcut in this category. -->
-    <share-target android:targetClass="io.github.plasmabigscreensuite.couchloomcast.MainActivity">
+    <!-- Direct share: every paired TV is published as a sharing shortcut in this category. Links go
+         to the quick-share sheet, media files to the app's transfer flow. -->
+    <share-target android:targetClass="io.github.plasmabigscreensuite.couchloomcast.ShareActivity">
         <data android:mimeType="text/plain" />
+        <category android:name="io.github.plasmabigscreensuite.couchloomcast.category.SHARE_TARGET" />
+    </share-target>
+    <share-target android:targetClass="io.github.plasmabigscreensuite.couchloomcast.MainActivity">
         <data android:mimeType="image/*" />
         <data android:mimeType="video/*" />
         <data android:mimeType="audio/*" />

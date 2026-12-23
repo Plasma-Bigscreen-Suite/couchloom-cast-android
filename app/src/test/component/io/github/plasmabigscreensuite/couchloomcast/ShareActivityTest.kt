@@ -1,0 +1,229 @@
+package io.github.plasmabigscreensuite.couchloomcast
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Looper
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.lifecycle.Lifecycle
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
+import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
+import io.github.plasmabigscreensuite.couchloomcast.core.Permissions
+import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
+import io.github.plasmabigscreensuite.couchloomcast.core.Status
+import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
+import io.github.plasmabigscreensuite.couchloomcast.core.You
+import io.github.plasmabigscreensuite.couchloomcast.ui.TALL
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.serialization.json.decodeFromJsonElement
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+/** The share sheet: a link goes to the TV in one step, or the full app opens when there is a choice. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = TestApp::class, qualifiers = TALL)
+class ShareActivityTest {
+    @get:Rule val rule = createEmptyComposeRule()
+
+    private val app: TestApp get() = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+    private val ui get() = app.controller.ui.value
+    private lateinit var ac: ActivityController<ShareActivity>
+    private val activity get() = ac.get()
+    private val netflix = "Check out \"Alpine Light\" on Netflix https://www.netflix.com/title/80000001?s=a&trkid=13747225&trg=cp&vlang=en"
+    private val commands get() = app.api.calls.filter { it.startsWith("command ") }
+
+    @Before fun tv() {
+        Robolectric.setupContentProvider(TypedProvider::class.java, TypedProvider.AUTHORITY)
+        app.api.snapshot = app.api.snapshot.copy(you = You(role = "device", permissions = Permissions(interrupt = "play_now")))
+        resolveWith("resolve-matched.json")
+    }
+
+    @After fun close() {
+        if (!::ac.isInitialized) return
+        val state = activity.lifecycle.currentState
+        if (state.isAtLeast(Lifecycle.State.RESUMED)) ac.pause()
+        if (state.isAtLeast(Lifecycle.State.STARTED)) ac.stop()
+        if (state != Lifecycle.State.DESTROYED) ac.destroy()
+    }
+
+    private fun resolveWith(name: String) { app.api.onResolve = { WireJson.decodeFromJsonElement<ResolveResponse>(Fixtures.response(name)) } }
+
+    private fun share(text: String? = netflix) = Intent(Intent.ACTION_SEND).setType("text/plain").apply { text?.let { putExtra(Intent.EXTRA_TEXT, it) } }
+
+    private fun launch(intent: Intent = share()): ShareActivity {
+        ac = Robolectric.buildActivity(ShareActivity::class.java, intent.setClass(app, ShareActivity::class.java)).setup()
+        rule.waitForIdle()
+        return activity
+    }
+
+    private fun started(): Intent? = shadowOf(activity).nextStartedActivity
+
+    // ---- one step ------------------------------------------------------------------------------------
+
+    @Test fun anExactMatchIsSentAndConfirmedOverTheSharingApp() {
+        app.pair(connect = false)
+        launch()
+        assertEquals(1, commands.size)
+        assertTrue(commands.single().endsWith(" play_now"))
+        assertTrue("the cleaned link was resolved", app.api.calls.any { it.startsWith("resolve ") && "https://www.netflix.com/title/80000001?s=a&trg=cp&vlang=en" in it })
+        rule.onNodeWithText("Sent to Living Room TV").assertExists()
+        rule.onNodeWithText("Playing Alpine Light (2025) in Stremio TV").assertExists()
+        rule.onNodeWithText("Stremio TV · matched from a Netflix link").assertExists()
+        assertNull("the full app stays closed", started())
+        assertFalse(activity.isFinishing)
+        // It leaves by itself after a while; the cast stays.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ShareActivity.AUTO_CLOSE_MS))
+        assertTrue(activity.isFinishing)
+        assertNull(ui.quick)
+        assertEquals(1, ui.commands.size)
+    }
+
+    @Test fun undoCancelsWhatTheTvIsStillAsking() {
+        app.api.onCommand = { CommandResult(it.commandId, Status.AWAITING) }
+        app.pair(connect = false)
+        launch()
+        rule.onNodeWithText("Living Room TV is asking whether to play Alpine Light (2025)").assertExists()
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        assertTrue(app.api.called("commandCancel ${ui.commands.single().commandId}"))
+        rule.onNodeWithText("Canceled on Living Room TV").assertExists()
+        rule.onNodeWithText("Done").performClick()
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test fun whatCantBeUndoneOffersTheRemote() {
+        app.api.onCommand = { CommandResult(it.commandId, Status.PLAYING, itemId = "i-elsewhere") }
+        app.pair(connect = false)
+        launch()
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Can’t undo this one").assertExists()
+        rule.onNodeWithText("Open remote").performClick()
+        val next = started()!!
+        assertEquals(MainActivity::class.java.name, next.component!!.className)
+        assertEquals(MainActivity.ACTION_OPEN_REMOTE, next.action)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test fun changeOpensThePreviewInTheApp() {
+        app.pair(connect = false)
+        launch()
+        rule.onNodeWithText("Change").performClick()
+        val next = started()!!
+        assertEquals(MainActivity.ACTION_OPEN_PREVIEW, next.action)
+        assertEquals(MainActivity::class.java.name, next.component!!.className)
+        assertTrue(activity.isFinishing)
+        assertEquals("https://www.netflix.com/title/80000001?s=a&trg=cp&vlang=en", ui.preview!!.link!!.url)
+    }
+
+    @Test fun aDirectShareTargetSendsToItsTv() {
+        val tv = app.pair(connect = false)
+        app.store.add("tv-bedroom", "Bedroom TV", "192.0.2.11", 8771, TEST_PIN, "d-2", "tok-2")
+        idle()
+        launch(share().putExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID, "room-${tv.tvId}"))
+        assertEquals(1, commands.size)
+        rule.onNodeWithText("Sent to Living Room TV").assertExists()
+    }
+
+    // ---- the app takes over ----------------------------------------------------------------------------
+
+    @Test fun aMatchToConfirmOpensThePreview() {
+        resolveWith("resolve-unconfirmed.json")
+        app.pair(connect = false)
+        launch(share("https://letterboxd.com/film/alpine-light/"))
+        assertTrue(commands.isEmpty())
+        val next = started()!!
+        assertEquals(MainActivity.ACTION_OPEN_PREVIEW, next.action)
+        assertTrue(activity.isFinishing)
+        assertEquals("pv-0b9e8d7c6b5a49f8a7e6", ui.preview!!.resolve!!.previewId)
+        assertNull(ui.quick)
+    }
+
+    @Test fun severalLinksGoToTheAppAsTheyWereShared() {
+        app.pair(connect = false)
+        launch(share("https://a.example/1 and https://b.example/2"))
+        val next = started()!!
+        assertEquals(Intent.ACTION_SEND, next.action)
+        assertEquals(MainActivity::class.java.name, next.component!!.className)
+        assertEquals("https://a.example/1 and https://b.example/2", next.getStringExtra(Intent.EXTRA_TEXT))
+        assertTrue(activity.isFinishing)
+        assertTrue(app.api.calls.none { it.startsWith("resolve") })
+    }
+
+    @Test fun mediaFilesKeepTheirFlowInTheApp() {
+        launch(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://${TypedProvider.AUTHORITY}/clip.mp4")))
+        val next = started()!!
+        assertEquals(MainActivity::class.java.name, next.component!!.className)
+        assertTrue(next.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test fun aShareWithoutALinkIsExplainedHere() {
+        launch(share("Alpine Light is a great film"))
+        rule.onNodeWithText("Nothing to send").assertExists()
+        rule.onNodeWithText("There’s no web link in what you shared.").assertExists()
+        assertNull(started())
+        // Turning the phone keeps the sheet, and the share is not taken twice.
+        ac.recreate(); rule.waitForIdle()
+        rule.onNodeWithText("There’s no web link in what you shared.").assertExists()
+        rule.onNodeWithText("Done").performClick()
+        assertTrue(activity.isFinishing)
+        assertNull(ui.quick)
+    }
+
+    @Test fun somethingElseJustCloses() {
+        launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")))
+        assertTrue(activity.isFinishing)
+        assertNull(started())
+    }
+
+    @Test fun aSecondShareWhileOpenIsTaken() {
+        launch(share("no link"))
+        rule.onNodeWithText("Nothing to send").assertExists()
+        app.pair(connect = false)
+        ac.newIntent(share().setClass(app, ShareActivity::class.java)); rule.waitForIdle()
+        rule.onNodeWithText("Sent to Living Room TV").assertExists()
+        assertEquals(share().getStringExtra(Intent.EXTRA_TEXT), activity.intent.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    // ---- leaving early -------------------------------------------------------------------------------------
+
+    @Test fun cancelWhileConnectingSendsNothing() {
+        app.api.onEvents = { flow { awaitCancellation() } }
+        app.pair(connect = false)
+        launch()
+        rule.onNode(hasText("Connecting to Living Room TV…")).assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        assertTrue(activity.isFinishing)
+        assertNull(ui.quick)
+        assertNull(ui.preview)
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun backAlsoCloses() {
+        app.api.onEvents = { emptyFlow() }
+        app.pair(connect = false)
+        launch(share("no link"))
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertTrue(activity.isFinishing)
+        assertNull(ui.quick)
+    }
+}

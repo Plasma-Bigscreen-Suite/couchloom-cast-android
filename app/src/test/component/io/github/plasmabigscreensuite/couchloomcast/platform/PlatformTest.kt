@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.net.Uri
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.TypedProvider
@@ -118,14 +119,40 @@ class PlatformTest {
         assertEquals(setOf(Shortcuts.SHARE_CATEGORY), room.categories)
     }
 
-    @Test fun onlyAUsablePreferredTvBecomesASharingTarget() {
-        Shortcuts.publishPreferred(context, listOf(tv("tv-1", preferred = false), tv("tv-2", "Kitchen")))
+    @Test fun everyUsableTvBecomesASharingTargetPreferredFirst() {
+        Shortcuts.publishShareTargets(context, listOf(tv("tv-1", preferred = false), tv("tv-2", "Kitchen"), tv("tv-3", revoked = true), tv("tv-4", changed = true)))
+        assertEquals(listOf("room-tv-2", "room-tv-1"), shortcuts.dynamicShortcuts.sortedBy { it.rank }.map { it.id })
+        val kitchen = shortcuts.dynamicShortcuts.first { it.id == "room-tv-2" }
+        assertEquals(setOf(Shortcuts.SHARE_CATEGORY), kitchen.categories)
+        assertEquals("Cast to Kitchen", kitchen.longLabel.toString())
+
+        // A renamed TV is republished; a removed one goes.
+        Shortcuts.publishShareTargets(context, listOf(tv("tv-2", "Kitchen TV")))
         assertEquals(listOf("room-tv-2"), shortcuts.dynamicShortcuts.map { it.id })
+        assertEquals("Cast to Kitchen TV", shortcuts.dynamicShortcuts.single().longLabel.toString())
 
-        Shortcuts.publishPreferred(context, listOf(tv("tv-2", "Kitchen", revoked = true)))
+        Shortcuts.publishShareTargets(context, listOf(tv("tv-2", "Kitchen", revoked = true)))
         assertTrue(shortcuts.dynamicShortcuts.isEmpty())
+        Shortcuts.publishShareTargets(context, emptyList())
+        assertTrue(shortcuts.dynamicShortcuts.isEmpty())
+    }
 
-        Shortcuts.publishPreferred(context, listOf(tv("tv-3", changed = true)))
-        assertTrue(shortcuts.dynamicShortcuts.isEmpty())
+    @Test fun noMoreTargetsThanTheLauncherShows() {
+        val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtLeast(1)
+        Shortcuts.publishShareTargets(context, (1..max + 2).map { tv("tv-$it", preferred = it == max + 2) })
+        assertEquals(max, shortcuts.dynamicShortcuts.size)
+        assertTrue(shortcuts.dynamicShortcuts.any { it.id == "room-tv-${max + 2}" })
+    }
+
+    @Test fun directShareTargetsNameTheirTv() {
+        assertEquals("tv-1", Shortcuts.tvIdOf("room-tv-1"))
+        assertNull(Shortcuts.tvIdOf("pin-remote"))
+        assertNull(Shortcuts.tvIdOf(null))
+    }
+
+    @Test fun theTitleExtraIsRead() {
+        val input = ShareIntents.read(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TITLE, "https://example.com/a"))!!
+        assertEquals("https://example.com/a", input.title)
+        assertNull(ShareIntents.read(Intent(Intent.ACTION_SEND))!!.title)
     }
 }

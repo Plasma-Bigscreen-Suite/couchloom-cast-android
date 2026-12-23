@@ -1,6 +1,7 @@
 package io.github.plasmabigscreensuite.couchloomcast.screens
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -208,5 +209,37 @@ class ScreenshotTest {
     @Test fun p23PlayerOverride() = shot("P23-player-override") {
         val c = alpineCandidate
         PlayerOverrideScreen(c.media, "Living Room TV", c.players, "vacuumtube", remember = false, canRemember = true, typeLabel = "YouTube")
+    }
+
+    // ---- surfaces with no design reference: quick share and its choices ---------------------------------------
+
+    private fun resolved(name: String): io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse =
+        io.github.plasmabigscreensuite.couchloomcast.core.WireJson.decodeFromJsonElement(
+            io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse.serializer(), Fixtures.response(name))
+
+    @Test fun p25QuickShare() {
+        val c = resolved("resolve-matched.json").candidates.single()
+        val q = io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi(
+            io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi.Phase.SENT, "https://www.netflix.com/title/80000001", "tv-living", "Living Room TV",
+            commandId = "c-1", action = "play_now", media = c.media.copy(artwork = "fixture:alpine-light.jpg"), playerName = "Stremio TV")
+        shot("P25-quick-share") {
+            // Drawn over the app the link came from; here over the empty canvas.
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc.Canvas)) {
+                QuickShareSheet(quickShareModel(q, null))
+            }
+        }
+    }
+
+    @Test fun p26PreviewChoices() {
+        val r = resolved("resolve-choices.json")
+        shot("P26-preview-choices") {
+            PreviewScreen(PreviewModel("Living Room TV", r.candidates[0], "Stremio TV", startTimeOn = true, interrupt = "play_now",
+                loading = false, problem = r.problem!!.message, offline = false, sending = false, choices = r.candidates))
+        }
+    }
+
+    @Test fun p27ShareTv() = shot("P27-default-share-tv") {
+        ShareTvScreen(listOf(TvChoice("tv-living", "Living Room TV", "Paired", selected = true, online = true),
+            TvChoice("tv-bedroom", "Bedroom TV", "Paired", selected = false, online = false)), askEachTime = false)
     }
 }
