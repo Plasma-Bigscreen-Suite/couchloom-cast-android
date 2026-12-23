@@ -21,6 +21,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalFakeInset
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalImmediateArtwork
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
+import io.github.plasmabigscreensuite.couchloomcast.update.UpdateUi
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -164,7 +165,40 @@ class ScreenshotTest {
     @Test fun p19Mirror() = shot("P19-screen-mirroring") { MirrorScreen("Living Room TV", "idle", null) }
 
     @Test fun p21Preferences() = shot("P21-preferences") {
-        MoreScreen("Living Room TV and 2 more", privateSession = false, mediaControls = true, nearbyDiscovery = true)
+        MoreScreen("Living Room TV and 2 more", privateSession = false, mediaControls = true, nearbyDiscovery = true,
+            updateSummary = "Version 0.1.1  ·  Checked today at 03:12")
+    }
+
+    // App updates (no design reference; U-prefixed so tools/compare_screens.py leaves them out).
+    private val updates = UpdateUi(installed = "0.1.1", enabled = true, lastCheck = Instant.parse("2026-12-21T03:12:00Z"), result = "Up to date.")
+    private val checked = "Checked today at 03:12"
+
+    @Test fun u01UpToDate() = shot("U01-app-updates") { UpdatesScreen(updates, checked) }
+
+    @Test fun u02Available() = shot("U02-app-updates-available") {
+        UpdatesScreen(updates.copy(available = "0.2.0", result = "Version 0.2.0 is available."), checked)
+    }
+
+    @Test fun u03Downloading() = shot("U03-app-updates-downloading") {
+        UpdatesScreen(updates.copy(available = "0.2.0", phase = UpdateUi.Phase.DOWNLOADING, result = "Version 0.2.0 is available."), checked)
+    }
+
+    @Test fun u04Confirm() = shot("U04-app-updates-confirm") {
+        UpdatesScreen(updates.copy(available = "0.2.0", phase = UpdateUi.Phase.CONFIRM,
+            result = "Version 0.2.0 is downloaded and checked. Tap Install to finish."), checked)
+    }
+
+    @Test fun u05AllowInstalls() = shot("U05-app-updates-allow-installs") {
+        UpdatesScreen(updates.copy(available = "0.2.0", phase = UpdateUi.Phase.ALLOW_INSTALLS,
+            result = "Allow this app to install updates, then tap Update now."), checked)
+    }
+
+    @Test fun u06Refused() = shot("U06-app-updates-refused") {
+        UpdatesScreen(updates.copy(result = "This update isn’t signed with the same key as the app you have, so it wasn’t installed."), checked)
+    }
+
+    @Test fun u07DevelopmentBuild() = shot("U07-app-updates-development-build") {
+        UpdatesScreen(updates.copy(enabled = false, result = null, lastCheck = null), "Not checked yet")
     }
 
     @Test fun p22Offline() = shot("P22-offline-recovery") {

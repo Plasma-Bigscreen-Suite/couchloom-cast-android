@@ -11,7 +11,7 @@ pictures from `design/Artwork/`.
 uv run --no-project --with pillow python tools/compare_screens.py
 ```
 
-The first command writes `docs/screens/Pxx-*.png`. The second writes side-by-side sheets to
+The first command writes `docs/screens/Pxx-*.png` and `Uxx-*.png`. The second writes side-by-side sheets to
 `docs/screens/compare/Pxx-*.png`, with the reference on the left and the app on the right. Pass
 screen IDs (`… compare_screens.py P05 P09`) to rebuild only some of them.
 
@@ -39,6 +39,13 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P21 | Preferences | `MoreScreen` | `screens/MoreScreens.kt` | none | `p21Preferences` |
 | P22 | Offline recovery | `OfflineScreen` | `screens/CastScreens.kt` | `design/Artwork/alpine-light.jpg` | `p22Offline` |
 | P23 | Player override | `PlayerOverrideScreen` | `screens/CastScreens.kt` | `household.json` (now playing) | `p23PlayerOverride` |
+| U01 | App updates: up to date | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u01UpToDate` |
+| U02 | App updates: newer version found | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u02Available` |
+| U03 | App updates: downloading | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u03Downloading` |
+| U04 | App updates: waiting for Android's confirmation | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u04Confirm` |
+| U05 | App updates: installs from this app not allowed yet | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u05AllowInstalls` |
+| U06 | App updates: an update refused (other signing key) | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u06Refused` |
+| U07 | App updates: debug build | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u07DevelopmentBuild` |
 
 Shared pieces (header, title bar, room selector, panels, rows, buttons, slider, bottom bar) are in
 `components/Components.kt` and `components/Scaffold.kt`. Colours, type and sizes are in
@@ -73,6 +80,9 @@ These are intentional, or come from native controls:
 - **P05, P11.** The *Recent casts* row and the history list show what `household.json` contains,
   so P05 shows *Italian summer* where the reference shows *Violet Hour*.
 - **P12** adds *Forget this TV* under the room settings.
+- **P21** adds *App updates* under *Phone setup & shortcuts* (the section is *Help & updates*), so the
+  panel continues below the fold. **U01–U07**, the App updates screen it opens, have no reference;
+  they reuse the panel, toggle row, note and pinned-button parts of the other screens.
 - **P13** keeps a visible *Show the whole album as a slideshow* action, as the brief requires, so
   the primary button sits higher than in the reference. *Live album* is shown disabled for a
   partial selection.

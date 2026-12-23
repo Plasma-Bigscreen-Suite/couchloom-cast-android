@@ -47,6 +47,9 @@ import io.github.plasmabigscreensuite.couchloomcast.qr.QrScanScreen
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Dest
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
+import io.github.plasmabigscreensuite.couchloomcast.update.UpdateControls
+import io.github.plasmabigscreensuite.couchloomcast.update.UpdateText
+import io.github.plasmabigscreensuite.couchloomcast.update.UpdateUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.time.Instant
@@ -87,8 +90,10 @@ object Routes {
     const val CHOOSE_TV = "choose_tv"; const val OVERRIDE = "override"; const val OFFLINE = "offline"; const val STATUS = "status"
     const val READY = "ready"; const val MUSIC = "music"; const val PHOTOS = "photos"; const val ALBUMS = "albums"; const val PICKER = "picker"
     const val TRANSFER = "transfer"; const val MIRROR = "mirror"; const val HISTORY = "history"; const val TVS = "tvs"; const val HELP = "help"
-    const val TRUST = "trust"; const val SOURCE = "source"
+    const val TRUST = "trust"; const val SOURCE = "source"; const val UPDATES = "updates"
 }
+
+private val NO_UPDATES = kotlinx.coroutines.flow.MutableStateFlow<UpdateUi?>(null)
 
 @Composable
 fun CouchloomNav(
@@ -98,8 +103,11 @@ fun CouchloomNav(
     incoming: Incoming? = null,
     onIncomingHandled: () -> Unit = {},
     nav: NavHostController = rememberNavController(),
+    /** The in-app updater (release builds); null hides the App updates row. */
+    updates: UpdateControls? = null,
 ) {
     val ui by controller.ui.collectAsStateWithLifecycle()
+    val update by (updates?.state ?: NO_UPDATES).collectAsStateWithLifecycle()
     val discovered by host.discovered.collectAsStateWithLifecycle()
     val problem by host.discoveryProblem.collectAsStateWithLifecycle()
     val searching by host.searching.collectAsStateWithLifecycle()
@@ -311,7 +319,14 @@ fun CouchloomNav(
                     onTvs = { go(Routes.TVS) }, onHistory = { go(Routes.HISTORY) }, onMirror = { go(Routes.MIRROR) },
                     onPrivate = controller::setPrivateSession, onMediaControls = { controller.setSetting("media_controls", it) },
                     onNearby = { controller.setSetting("nearby_discovery", it) }, onSetup = { go(Routes.HELP) }, onSystemSettings = host::openAppSettings,
-                    onDest = ::tab)
+                    onDest = ::tab, updateSummary = update?.let { UpdateText.summary(it, now, ZoneId.systemDefault()) }, onUpdates = { go(Routes.UPDATES) })
+            }
+            composable(Routes.UPDATES) {
+                val u = update ?: return@composable
+                val c = updates ?: return@composable
+                UpdatesScreen(u, UpdateText.checked(u.lastCheck, now, ZoneId.systemDefault()), onCheck = c::checkNow, onUpdate = c::updateNow,
+                    onConfirm = c::confirmInstall, onAllow = c::allowInstalls, onAuto = c::setAuto, onWifiOnly = c::setWifiOnly,
+                    onBack = { nav.popBackStack() })
             }
             composable(Routes.LINK) {
                 LinkEntryScreen(roomLine, onRoom = { go(Routes.CHOOSE_TV) }, onPaste = host::clipboardText, onBack = { nav.popBackStack() },
