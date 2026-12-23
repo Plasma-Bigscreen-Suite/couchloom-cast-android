@@ -46,7 +46,8 @@ object SnapshotReducer {
                 "command" -> {
                     val o = data as JsonObject
                     Folded.Command(next, o["command_id"]!!.jsonPrimitive.content, o["status"]!!.jsonPrimitive.content,
-                        o["detail"]?.takeIf { it !is JsonNull }?.let { WireJson.decodeFromJsonElement<Detail>(it) })
+                        // The status counts even when a newer TV words its detail in a way this app can't read.
+                        o["detail"]?.takeIf { it !is JsonNull }?.let { d -> runCatching { WireJson.decodeFromJsonElement<Detail>(d) }.getOrNull() })
                 }
                 "revoked" -> Folded.Revoked
                 else -> Folded.NeedSnapshot

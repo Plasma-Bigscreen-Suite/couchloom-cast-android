@@ -40,8 +40,24 @@ data class PlayerRef(val id: String, val name: String)
 @Serializable
 data class Sender(val id: String = "", val name: String = "", val device: String? = null, val role: String = "device")
 
+/**
+ * What a status has to add. [phase] (`resolving`, `opening_app`, `searching`, `shown`, `playing`), [shown]
+ * (`item`, `search`, `now_playing`, `app`) and [partial] come from receivers that report progress; an
+ * older one leaves them out, and values this app doesn't know are ignored.
+ */
 @Serializable
-data class Detail(val code: String = "", val message: String = "", val player: String? = null)
+data class Detail(
+    val code: String = "",
+    val message: String = "",
+    val player: String? = null,
+    val phase: String? = null,
+    val shown: String? = null,
+    val partial: Partial? = null,
+)
+
+/** Playback started but something else did not; `retry: "show"` means opening the app's screen can be tried again. */
+@Serializable
+data class Partial(val code: String = "", val message: String = "", val retry: String? = null)
 
 @Serializable
 data class Volume(
@@ -233,7 +249,17 @@ data class PlayerOption(
     val verified: Boolean = false,
     val default: Boolean = false,
     val note: String? = null,
-)
+    /** `ready`, `launchable`, `unreachable`, `uncontrollable` or `missing`; null from an older receiver. */
+    val availability: String? = null,
+) {
+    /** Why this player can't open anything now, or null when it can as far as the TV says. */
+    val problem: String? get() = when (availability) {
+        "uncontrollable" -> "$name is installed but cannot be controlled."
+        "unreachable" -> "$name isn’t answering right now."
+        "missing" -> "$name isn’t installed on this TV."
+        else -> null
+    }
+}
 
 @Serializable
 data class Candidate(

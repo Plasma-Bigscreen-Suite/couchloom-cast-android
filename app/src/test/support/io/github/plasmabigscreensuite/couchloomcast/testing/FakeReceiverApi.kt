@@ -82,6 +82,7 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     var onResolve: (JsonObject) -> ResolveResponse = { WireJson.decodeFromJsonElement(Fixtures.response("resolve.json")) }
     var onCommand: (CommandBody) -> CommandResult = { CommandResult(it.commandId, "playing", itemId = "i-1") }
     var onCommandStatus: (String) -> CommandResult = { CommandResult(it, "playing") }
+    var onCommandShow: (String) -> CommandResult = { CommandResult(it, "playing") }
     var onHistory: () -> HistoryResponse = { WireJson.decodeFromJsonElement(Fixtures.response("history.json")) }
     var onAlbums: () -> List<ImmichAlbumSummary> = {
         Fixtures.response("immich-albums.json").jsonObject["albums"]!!.let { WireJson.decodeFromJsonElement(it) }
@@ -111,6 +112,7 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     override suspend fun commandStatus(id: String): CommandResult { rec("commandStatus", id); return onCommandStatus(id) }
     override suspend fun commandCancel(id: String) = rec("commandCancel", id)
     override suspend fun commandToQueue(id: String): CommandResult { rec("commandToQueue", id); return CommandResult(id, "queued") }
+    override suspend fun commandShow(id: String): CommandResult { rec("commandShow", id); return onCommandShow(id) }
     override suspend fun queueMove(itemId: String, before: String?, baseRevision: Long): JsonElement {
         rec("queueMove", itemId, before, baseRevision); return onQueueMove()
     }

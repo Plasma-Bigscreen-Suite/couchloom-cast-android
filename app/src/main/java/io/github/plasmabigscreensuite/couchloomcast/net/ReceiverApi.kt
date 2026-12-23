@@ -45,6 +45,8 @@ interface ReceiverApi {
     suspend fun commandStatus(id: String): CommandResult
     suspend fun commandCancel(id: String)
     suspend fun commandToQueue(id: String): CommandResult
+    /** Opens the app's screen again for a cast that plays without it; it never starts another playback. */
+    suspend fun commandShow(id: String): CommandResult
 
     // Queue
     suspend fun queueMove(itemId: String, before: String?, baseRevision: Long): JsonElement

@@ -19,6 +19,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.TransferCreated
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -66,7 +67,7 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}) : Receiv
             val text = it.body.string()
             if (!it.isSuccessful) throw toError(it.code, text)
             if (text.isBlank()) return JsonNull
-            val el = WireJson.parseToJsonElement(text)
+            val el = readable { WireJson.parseToJsonElement(text) }
             if (el is JsonObject && el["ok"] == JsonPrimitive(false)) throw toError(it.code, text)
             return el
         }
@@ -84,7 +85,11 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}) : Receiv
 
     private fun json(body: JsonElement): RequestBody = WireJson.encodeToString(JsonElement.serializer(), body).toRequestBody(JSON_TYPE)
     private inline fun <reified T> body(v: T): RequestBody = WireJson.encodeToString(v).toRequestBody(JSON_TYPE)
-    private inline fun <reified T> JsonElement.to(): T = WireJson.decodeFromJsonElement(this)
+    private inline fun <reified T> JsonElement.to(): T = readable { WireJson.decodeFromJsonElement(this) }
+
+    /** An answer this app can't read is as good as none: what it was about is unknown, not failed. */
+    private inline fun <T> readable(block: () -> T): T =
+        try { block() } catch (e: SerializationException) { throw IOException("The TV’s answer couldn’t be read", e) }
 
     private suspend fun get(path: String) = call(req(path).get().build())
     private suspend fun post(path: String, b: RequestBody = "{}".toRequestBody(JSON_TYPE)) = call(req(path).post(b).build())
@@ -108,6 +113,7 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}) : Receiv
     override suspend fun commandStatus(id: String): CommandResult = get("/api/v1/commands/${seg(id)}").to()
     override suspend fun commandCancel(id: String) { post("/api/v1/commands/${seg(id)}/cancel") }
     override suspend fun commandToQueue(id: String): CommandResult = post("/api/v1/commands/${seg(id)}/queue").to()
+    override suspend fun commandShow(id: String): CommandResult = post("/api/v1/commands/${seg(id)}/show").to()
 
     // Queue
     override suspend fun queueMove(itemId: String, before: String?, baseRevision: Long): JsonElement =
