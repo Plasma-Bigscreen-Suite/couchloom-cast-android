@@ -117,6 +117,7 @@ Setup for all checks:
 | D83 | Reduced motion | untested-on-device | Turn on Remove animations. Expect no progress shimmer or pulsing; state changes are instant. |
 | D84 | Landscape | untested-on-device | Rotate on the Remote, Preview and Queue screens. Expect usable layouts with nothing cut off, and the same state after rotating back. |
 | D85 | 48 dp touch targets | untested-on-device | Developer options → Show layout bounds. Spot-check the icon buttons: each tappable area is at least 48×48 dp. |
+| D86 | Buttons above the keyboard | untested-on-device | **Find a TV → Enter TV address**, tap the field. Expect **Connect** to rise with the keyboard and rest just above it, with no gap or jump, and to return when the keyboard closes. The same for **Pair with …** on the code screen and **Preview on phone** under **Send a link**, with the keyboard's Go or Done key doing the same as the button. Repeat in landscape: the field stays visible (**Paste from clipboard** hides there while the keyboard is open). |
 
 ## Network security
 

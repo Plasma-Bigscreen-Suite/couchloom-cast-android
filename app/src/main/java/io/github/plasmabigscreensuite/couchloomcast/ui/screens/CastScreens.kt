@@ -6,13 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -235,6 +239,7 @@ private fun QuickTile(label: String, icon: ImageVector, onClick: () -> Unit, mod
 }
 
 /** Send a link from inside the app (the Dashboard's Link action). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LinkEntryScreen(
     room: RoomLine,
@@ -247,9 +252,11 @@ fun LinkEntryScreen(
 ) {
     var text by rememberSaveable { mutableStateOf(initial) }
     var pasteFailed by rememberSaveable { mutableStateOf(clipboardDenied) }
+    // On a phone on its side, two actions above the keyboard would leave no room for the field.
+    val cramped = WindowInsets.isImeVisible && LocalWindowInfo.current.containerDpSize.height < 480.dp
     ScreenScaffold(header = { TitleBar("Send a link", NavIcon.Back, onBack) }, footer = {
         PrimaryButton("Preview on phone", { onPreview(text) }, icon = Icons.AutoMirrored.Outlined.ArrowForward, enabled = text.isNotBlank())
-        TextAction("Paste from clipboard", { val p = onPaste(); if (p != null) { text = p; pasteFailed = false } else pasteFailed = true },
+        if (!cramped) TextAction("Paste from clipboard", { val p = onPaste(); if (p != null) { text = p; pasteFailed = false } else pasteFailed = true },
             icon = Icons.Outlined.ContentPaste)
     }) {
         Spacer(Modifier.height(10.dp))

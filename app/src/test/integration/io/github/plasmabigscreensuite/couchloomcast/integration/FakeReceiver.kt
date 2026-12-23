@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.integration
 
+import io.github.plasmabigscreensuite.couchloomcast.core.BoundCode
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import kotlinx.serialization.json.Json
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -166,7 +168,10 @@ class FakeReceiver : AutoCloseable {
                 "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available")) +
                 (mirrorCapabilities?.let { mapOf("capabilities" to buildJsonObject { put("mirror", it) }) } ?: emptyMap())))
             path == "/api/v1/pair/start" -> return ok(buildJsonObject {
-                put("pairing_id", "p-1"); put("confirm_code", "7KQ4-MXD2"); put("expires_at", "2099-01-01T00:00:00Z")
+                // A code typed on the phone is answered with the code both screens then show; an offer has a fixed one.
+                val typed = body?.get("code")?.let { it as? JsonPrimitive }?.contentOrNull
+                put("pairing_id", "p-1"); put("expires_at", "2099-01-01T00:00:00Z")
+                put("confirm_code", typed?.let { BoundCode.compute(it, pin, body["client_nonce"]!!.jsonPrimitive.content) } ?: "7KQ4-MXD2")
             })
             path == "/api/v1/pair/p-1" -> {
                 // Long poll: held until the owner answers or the wait ends.
