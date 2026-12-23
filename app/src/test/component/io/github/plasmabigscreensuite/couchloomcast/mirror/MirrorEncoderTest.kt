@@ -48,7 +48,7 @@ private class FakeFactory(private val encoder: VideoEncoder?, private vararg val
 class MirrorEncoderTest {
     private val inner = FakeEncoder()
     private val meter = MirrorMeter()
-    private val encoder = MirrorEncoder(inner, meter)
+    private val encoder = MirrorEncoder(inner, meter, 30)
 
     private fun rates(bps: Int, fps: Double) = VideoEncoder.RateControlParameters(VideoEncoder.BitrateAllocation(arrayOf(intArrayOf(bps))), fps)
 
@@ -72,10 +72,14 @@ class MirrorEncoderTest {
         assertEquals(listOf("init 570x1280"), inner.calls)
     }
 
-    @Test fun theRatesReachTheEncoder() {
-        encoder.setRates(rates(4_000_000, 30.0))
-        assertEquals("rates 4000000 30.0", inner.calls.last())
-        assertTrue(meter.take().endsWith("target_kbps=4000 measured_fps=30 told_fps=30"))
+    @Test fun aStillScreenDoesNotSlowTheEncodersClock() {
+        // Scrolling, a still screen's one picture a second, and the first second of the next scroll.
+        listOf(29.0, 4.0, 1.0, 1.0, 30.0).forEach { encoder.setRates(rates(4_000_000, it)) }
+        assertEquals(List(5) { "rates 4000000 30.0" }, inner.calls)
+        // The bitrate still follows the network.
+        encoder.setRates(rates(900_000, 1.0))
+        assertEquals("rates 900000 30.0", inner.calls.last())
+        assertTrue(meter.take().endsWith("target_kbps=900 measured_fps=1 told_fps=30"))
     }
 
     @Test fun theEncodersOwnAnswersAreGivenNotTheInterfacesDefaults() {
@@ -92,12 +96,12 @@ class MirrorEncoderTest {
     @Test fun theSoftwareEncoderStaysBehindTheHardwareOne() {
         val h264 = VideoCodecInfo("H264", emptyMap(), emptyList())
         val software = FakeEncoder()
-        fun create(hard: VideoEncoder?, soft: VideoEncoder?) = MirrorEncoderFactory(FakeFactory(hard), FakeFactory(soft), meter).createEncoder(h264)
+        fun create(hard: VideoEncoder?, soft: VideoEncoder?) = MirrorEncoderFactory(FakeFactory(hard), FakeFactory(soft), meter, 30).createEncoder(h264)
         assertTrue(create(inner, software) is VideoEncoderFallback)
         assertTrue(create(inner, null) is MirrorEncoder)
         assertSame(software, create(null, software))
         assertNull(create(null, null))
-        val codecs = MirrorEncoderFactory(FakeFactory(null, "H264", "VP8"), FakeFactory(null, "VP8", "AV1"), meter).supportedCodecs.map { it.name }
+        val codecs = MirrorEncoderFactory(FakeFactory(null, "H264", "VP8"), FakeFactory(null, "VP8", "AV1"), meter, 30).supportedCodecs.map { it.name }
         assertEquals(listOf("VP8", "AV1", "H264"), codecs)
     }
 }

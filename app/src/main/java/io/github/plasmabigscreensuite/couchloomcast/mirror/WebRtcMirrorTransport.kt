@@ -77,7 +77,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
         val e = EglBase.create().also { egl = it }
         val f = PeerConnectionFactory.builder()
             // The phone's hardware encoders, with libwebrtc's software ones behind them.
-            .setVideoEncoderFactory(MirrorEncoderFactory(HardwareVideoEncoderFactory(e.eglBaseContext, true, true), SoftwareVideoEncoderFactory(), meter))
+            .setVideoEncoderFactory(MirrorEncoderFactory(HardwareVideoEncoderFactory(e.eglBaseContext, true, true), SoftwareVideoEncoderFactory(), meter, plan.fps))
             // Never used to show anything, but libwebrtc aborts the process when it sets up the
             // section's receive side without one.
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(e.eglBaseContext))
