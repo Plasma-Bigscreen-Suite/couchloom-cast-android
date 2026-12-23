@@ -9,7 +9,8 @@ import kotlinx.serialization.json.put
 /**
  * `mirror_signal` payloads (CONTRACT §10). The phone always offers, then may send candidates and
  * `candidate: null` for the end. The TV answers once with an SDP that already carries its host
- * candidates; other receivers may also send `candidate` messages in the same shape.
+ * candidates; other receivers may also send `candidate` messages in the same shape. A TV that ends
+ * a mirror before it showed a picture first sends `problem {code, message}` with the reason.
  * The controller adds `type` and `mirror_id`.
  */
 object MirrorSignals {
@@ -30,10 +31,17 @@ object MirrorSignals {
         data class Answer(val sdp: String) : Incoming
         data class Candidate(val candidate: String, val sdpMid: String?, val sdpMLineIndex: Int) : Incoming
         data object EndOfCandidates : Incoming
+        /** The TV ended the mirror; [message] is written for the person holding the phone. */
+        data class Problem(val code: String, val message: String) : Incoming
     }
 
     /** Reads one TV → phone message; anything else (another offer, unknown shapes) is ignored. */
     fun parse(signal: JsonObject): Incoming? {
+        (signal["problem"] as? JsonObject)?.let { p ->
+            val message = runCatching { p["message"]?.jsonPrimitive?.content }.getOrNull()
+            if (message.isNullOrBlank()) return null
+            return Incoming.Problem(runCatching { p["code"]?.jsonPrimitive?.content }.getOrNull() ?: "internal", message)
+        }
         (signal["sdp"] as? JsonObject)?.let { s ->
             val type = runCatching { s["type"]?.jsonPrimitive?.content }.getOrNull()
             val sdp = runCatching { s["sdp"]?.jsonPrimitive?.content }.getOrNull()

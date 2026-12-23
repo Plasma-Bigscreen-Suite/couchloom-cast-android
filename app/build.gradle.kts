@@ -164,6 +164,8 @@ val coverageExcludes = listOf(
     "**/R.class", "**/R\$*.class", "**/BuildConfig.class",
     // libwebrtc's native peer connection, capturer and encoder run only on an Android device.
     "**/mirror/WebRtcMirrorTransport*",
+    // MediaProjection's virtual display and libwebrtc's texture helper exist only on a device.
+    "**/mirror/ProjectionCapturer*",
     // CameraX needs a real camera and its HAL; the scan screen gets the frames through QrCamera.
     "**/qr/CameraXQrCamera*",
 )

@@ -12,6 +12,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -20,6 +21,7 @@ import io.github.plasmabigscreensuite.couchloomcast.CouchloomApplication
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.R
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +32,6 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -46,17 +47,33 @@ object MirrorSizing {
     }
 }
 
-/** The transport sits behind this so the service and its lifecycle do not depend on one library. */
+/**
+ * The native side of a mirror session, behind an interface so the service and its lifecycle do
+ * not depend on one library. It turns the steps of [MirrorLink] into peer-connection calls and
+ * reports what libwebrtc and the capture do through [Listener].
+ */
 interface MirrorTransport {
-    sealed interface Event {
-        data object Connected : Event
-        data class Failed(val reason: String) : Event
+    /** Called on any thread; the service handles the calls on the main thread, in order. */
+    interface Listener {
+        /** The local offer is set and may go to the TV. */
+        fun offer(sdp: String)
+        fun candidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int)
+        fun gatheringComplete()
+        /** libwebrtc's ICE connection state and peer connection state, by enum name. */
+        fun iceState(state: String)
+        fun connectionState(state: String)
+        /** Android 14+: the size of what is captured, when capture starts and whenever it changes. */
+        fun contentSize(width: Int, height: Int)
+        /** The transport cannot go on; [reason] is written for people. */
+        fun failed(reason: String)
         /** The person or the system revoked the capture (status bar chip, lock screen, another app). */
-        data object Revoked : Event
+        fun revoked()
     }
 
-    fun start(projectionResult: Intent, width: Int, height: Int, send: (JsonObject) -> Boolean, onEvent: (Event) -> Unit)
-    fun onSignal(signal: JsonObject)
+    fun start(projectionResult: Intent, width: Int, height: Int, listener: Listener)
+    fun applyAnswer(sdp: String)
+    fun addCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int)
+    /** Rotation or a resized shared app: the one capture changes size, keeping its consent. */
     fun resize(width: Int, height: Int)
     fun stop()
 }
@@ -64,12 +81,16 @@ interface MirrorTransport {
 /**
  * Foreground service of type mediaProjection. Started only with a fresh consent result from the
  * system prompt; it never starts capture on its own and never restarts after a failed link.
+ * Signalling and its failures are decided by [MirrorLink]; the capture follows the screen's
+ * orientation (Android 14+: the captured content's size, older: the display's).
  */
 class MirrorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var transport: MirrorTransport? = null
+    private var link: MirrorLink? = null
     private var mirrorId: String? = null
     private var signalJob: Job? = null
+    private var size: Pair<Int, Int>? = null
     private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -89,42 +110,76 @@ class MirrorService : Service() {
             val id = controller.mirrorStart()
             if (id == null) { finish("The TV couldn’t start mirroring. Nothing was captured."); return@launch }
             mirrorId = id
-            val (w, h) = currentSize()
+            val l = MirrorLink(send = { payload -> controller.sendMirrorSignal(id, payload) }) { Log.i(TAG, "$id: $it") }
+            link = l
+            val first = currentSize().also { size = it }
             val t = app.newMirrorTransport(this@MirrorService).also { transport = it }
-            signalJob = controller.mirrorSignals.filter { it["mirror_id"]?.jsonPrimitive?.content == id }.onEach { t.onSignal(it) }.launchIn(scope)
-            t.start(result, w, h, send = { payload -> controller.sendMirrorSignal(id, payload) }) { ev ->
-                scope.launch {
-                    when (ev) {
-                        MirrorTransport.Event.Connected -> {
-                            controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = id)
-                            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
-                        }
-                        is MirrorTransport.Event.Failed -> finish(ev.reason)
-                        MirrorTransport.Event.Revoked -> finish(null)
-                    }
-                }
-            }
+            signalJob = controller.mirrorSignals.filter { it["mirror_id"]?.jsonPrimitive?.content == id }
+                .onEach { signal -> l.remote(signal).forEach(::apply) }.launchIn(scope)
+            t.start(result, first.first, first.second, listener(l))
             // A link that never connects is a failure, not something to keep trying in the background.
-            delay(20_000)
-            if (controller.ui.value.mirror.phase == MirrorUi.Phase.CONNECTING) finish("The TV didn’t answer. Mirroring stopped.")
+            // The TV gives up after 20 s and says why; this wait is a little longer so its reason wins.
+            delay(CONNECT_WAIT_MS)
+            if (l.stage < MirrorLink.Stage.CONNECTED) apply(l.timeout())
         }
         return START_NOT_STICKY
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        val (w, h) = currentSize()
-        transport?.resize(w, h)
+    private fun listener(l: MirrorLink) = object : MirrorTransport.Listener {
+        private fun later(block: () -> Unit) { scope.launch { block() } }
+        override fun offer(sdp: String) = later { apply(l.offer(sdp)) }
+        override fun candidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) = later { apply(l.localCandidate(candidate, sdpMid, sdpMLineIndex)) }
+        override fun gatheringComplete() = later { apply(l.gatheringComplete()) }
+        override fun iceState(state: String) = later { apply(l.ice(state)) }
+        override fun connectionState(state: String) = later { apply(l.connection(state)) }
+        override fun contentSize(width: Int, height: Int) = later { follow(width, height) }
+        override fun failed(reason: String) = later { apply(l.failed(reason)) }
+        override fun revoked() = later { finish(null) }
     }
 
-    private fun currentSize(): Pair<Int, Int> {
+    private fun apply(step: MirrorLink.Step?) {
+        val t = transport ?: return
+        when (step) {
+            is MirrorLink.Step.ApplyAnswer -> t.applyAnswer(step.sdp)
+            is MirrorLink.Step.AddCandidate -> t.addCandidate(step.candidate, step.sdpMid, step.sdpMLineIndex)
+            MirrorLink.Step.Connected -> {
+                (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId)
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
+            }
+            is MirrorLink.Step.End -> finish(step.message)
+            null -> {}
+        }
+    }
+
+    /** A new screen or content size: the capture follows when the scaled size changes. */
+    private fun follow(width: Int, height: Int) {
+        val t = transport ?: return
+        val next = MirrorSizing.scale(width, height)
+        if (next == size) return
+        size = next
+        Log.i(TAG, "capture size ${next.first}x${next.second}")
+        t.resize(next.first, next.second)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Android 14+ reports the captured content's own size (contentSize), which is also right
+        // when one app is shared; the display's size is only used before that.
+        if (Build.VERSION.SDK_INT >= 34) return
+        val (w, h) = displaySize()
+        follow(w, h)
+    }
+
+    private fun currentSize(): Pair<Int, Int> { val (w, h) = displaySize(); return MirrorSizing.scale(w, h) }
+
+    /** The default display's size in its current orientation. */
+    private fun displaySize(): Pair<Int, Int> {
         val wm = getSystemService(WindowManager::class.java)
-        val (w, h) = if (Build.VERSION.SDK_INT >= 30) {
+        return if (Build.VERSION.SDK_INT >= 30) {
             val b = wm.currentWindowMetrics.bounds; b.width() to b.height()
         } else {
             val dm = DisplayMetrics(); @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm); dm.widthPixels to dm.heightPixels
         }
-        return MirrorSizing.scale(w, h)
     }
 
     private fun finish(failure: String?) {
@@ -132,6 +187,7 @@ class MirrorService : Service() {
         stopped = true
         val controller = (application as CouchloomApplication).controller
         signalJob?.cancel()
+        Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")
         transport?.stop(); transport = null
         mirrorId?.let { controller.mirrorStopRemote(it) }
         controller.mirrorPhase(if (failure != null) MirrorUi.Phase.FAILED else MirrorUi.Phase.STOPPED, failure)
@@ -169,6 +225,8 @@ class MirrorService : Service() {
         const val ACTION_STOP = "io.github.plasmabigscreensuite.couchloomcast.STOP_MIRROR"
         private const val CHANNEL = "mirror"
         private const val NOTIFICATION_ID = 42
+        private const val TAG = "CouchloomMirror"
+        const val CONNECT_WAIT_MS = 25_000L
 
         fun start(context: Context, consent: Intent) {
             val i = Intent(context, MirrorService::class.java).putExtra(EXTRA_RESULT, consent)

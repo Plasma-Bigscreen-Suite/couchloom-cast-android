@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.core
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -149,5 +150,14 @@ class ContractAdditionsTest {
         assertFalse(MirrorSignals.isHost("candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 0.0.0.0 rport 0"))
         // The phone never accepts an offer from the TV.
         assertNull(MirrorSignals.parse(JsonObject(mapOf("sdp" to offer["sdp"]!!))))
+        // Why the TV ended a mirror that never showed a picture.
+        val problem = MirrorSignals.parse(value("mirror-signal-problem.json").jsonObject) as MirrorSignals.Incoming.Problem
+        assertEquals("timeout", problem.code)
+        assertEquals("The phone and the TV could not reach each other on this network", problem.message)
+        fun reason(vararg fields: Pair<String, String>) =
+            MirrorSignals.parse(JsonObject(mapOf("problem" to JsonObject(fields.associate { (k, v) -> k to JsonPrimitive(v) }))))
+        assertEquals(MirrorSignals.Incoming.Problem("internal", "Gone"), reason("message" to "Gone"))
+        assertNull(reason("code" to "timeout", "message" to " "))
+        assertNull(reason("code" to "timeout"))
     }
 }
