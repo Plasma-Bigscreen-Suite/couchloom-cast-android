@@ -70,22 +70,41 @@ data class SharedLink(val url: String, val host: String, val startTime: Double?)
 
 object LinkValidator {
     const val MAX_URL_LENGTH = 2048
-    private val urlPattern = Regex("""https?://[^\s<>"'`]+|(?<![A-Za-z0-9])spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]{1,64})""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""https?://[^\s<>"'`]+""" +
+        """|(?<![A-Za-z0-9])spotify:(track|album|playlist|artist|episode|show):([A-Za-z0-9]{1,64})""" +
+        // An address of a well-known service written without its scheme.
+        """|(?<![\w./@:-])((?:www\.|m\.)?(?:imdb\.com/title|youtu\.be|youtube\.com|music\.youtube\.com|open\.spotify\.com|spotify\.link)/[^\s<>"'`]+)""",
+        RegexOption.IGNORE_CASE)
+    private val imdbId = Regex("""(?<![A-Za-z0-9])tt\d{7,10}(?![A-Za-z0-9])""")
+    private val href = Regex("""\bhref\s*=\s*["']([^"']{1,$MAX_URL_LENGTH})["']""", RegexOption.IGNORE_CASE)
     private val trailing = charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '»', '…')
 
     /**
-     * Extracts every http(s) link from shared text, deduplicated in order, each validated and cleaned
-     * ([LinkCleaner]). `spotify:<type>:<id>` URIs become their open.spotify.com page.
+     * Extracts every http(s) link from shared text, in order, each validated and cleaned ([LinkCleaner]);
+     * addresses of the same thing count once ([MediaLinks.distinct]). `spotify:<type>:<id>` URIs become
+     * their open.spotify.com page. Text without any link but with an IMDb title id (`tt0111161`, or the
+     * app's own `imdb:///title/…`) names that title.
      */
     fun extract(text: String?): List<SharedLink> {
         if (text.isNullOrBlank()) return emptyList()
         val bounded = if (text.length > 16_384) text.substring(0, 16_384) else text
-        return urlPattern.findAll(bounded)
-            .map { m -> if (m.groupValues[1].isEmpty()) trimTrailing(m.value) else "https://open.spotify.com/${m.groupValues[1].lowercase()}/${m.groupValues[2]}" }
-            .mapNotNull { validate(LinkCleaner.clean(it)) }
-            .distinctBy { it.url }
-            .take(20)
-            .toList()
+        val found = urlPattern.findAll(bounded).map { m ->
+            val (_, spotifyType, spotifyId, bare) = m.groupValues
+            when {
+                spotifyType.isNotEmpty() -> "https://open.spotify.com/${spotifyType.lowercase()}/$spotifyId"
+                bare.isNotEmpty() -> "https://" + trimTrailing(bare)
+                else -> trimTrailing(m.value)
+            }
+        }.ifEmpty { imdbId.findAll(bounded).map { "https://www.imdb.com/title/${it.value}/" } }
+        return MediaLinks.distinct(found.mapNotNull { validate(LinkCleaner.clean(it)) }.toList()).take(20)
+    }
+
+    /** The links of shared HTML: what its anchors point to, or the addresses in its text when it has none. */
+    fun extractHtml(html: String?): List<SharedLink> {
+        if (html.isNullOrBlank()) return emptyList()
+        val bounded = html.take(65_536)
+        val anchors = extract(href.findAll(bounded).joinToString("\n") { it.groupValues[1].replace("&amp;", "&") })
+        return anchors.ifEmpty { extract(bounded.replace(Regex("<[^>]*>"), " ").replace("&amp;", "&")) }
     }
 
     private fun trimTrailing(s: String): String {
