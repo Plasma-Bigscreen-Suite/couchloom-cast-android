@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.app
 
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
 import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
 import io.github.plasmabigscreensuite.couchloomcast.core.Detail
@@ -402,6 +403,22 @@ class QuickShareControllerTest {
         assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
         assertEquals(CastStage.FAILED, h.ui.quickStage)
         assertEquals("error forbidden", h.ui.commands.single().result!!.detail!!.message)
+    }
+
+    @Test fun aTvWithoutAUsableAppIsNotAskedInVainAndChangeStillQueues() = runTest {
+        val h = h()
+        val away: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.next("resolve-uncontrollable.json"))
+        h.api.onResolve = { away }
+        h.share(netflix)
+        assertEquals(QuickShareUi.Phase.BLOCKED, h.q.phase)
+        assertEquals("Stremio TV is installed but cannot be controlled; its control hook is missing", h.q.message)
+        assertEquals(0, h.commands.size)
+        h.api.onResolve = { away.copy(candidates = away.candidates.map { c -> c.copy(players = c.players.map { it.copy(availability = "unreachable") }) }) }
+        h.api.onCommand = { CommandResult(it.commandId, Status.QUEUED) }
+        h.c.quickChange(); runCurrent()
+        h.c.chooseCandidate(0); h.c.send("queue"); runCurrent()
+        assertNull("the TV picks the app that is away", h.ui.commands.single().body.player)
+        assertEquals(CastStage.QUEUED, CastProgress.stage(h.ui.commands.single()))
     }
 
     @Test fun aLostAnswerIsLookedUpNotSentAgain() = runTest {

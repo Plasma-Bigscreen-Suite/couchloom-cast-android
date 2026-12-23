@@ -68,12 +68,14 @@ object QuickShare {
      */
     fun decide(r: ResolveResponse, you: You?): Decision {
         if (r.candidates.isEmpty()) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: NOTHING_FOUND)
+        // Nothing on the TV can open any of them now: the TV's own words say why, and Change still offers the queue.
+        val unusable = r.candidates.map { blocked(it.players) }
+        if (unusable.all { it != null }) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: unusable.first()!!)
         if (r.problem != null) return Decision.Review(Reason.PROBLEM)
         if (r.ambiguous) return Decision.Review(Reason.AMBIGUOUS)
         val c = r.candidates.first()
         if (r.candidates.size > 1 && !c.media.isSearch) return Decision.Review(Reason.CHOICES)
-        val player = c.players.firstOrNull { it.default && it.problem == null }
-            ?: return blocked(c.players)?.let(Decision::Blocked) ?: Decision.Review(Reason.NO_PLAYER)
+        val player = c.players.firstOrNull { it.default && it.problem == null } ?: return Decision.Review(Reason.NO_PLAYER)
         if (you?.role == "guest") return Decision.Review(Reason.GUEST)
         val primary = ActionLabels.primary(c.actions, you?.permissions?.interrupt ?: "ask") ?: return Decision.Review(Reason.NO_PERMISSION)
         return Decision.Send(primary.action, player.id)

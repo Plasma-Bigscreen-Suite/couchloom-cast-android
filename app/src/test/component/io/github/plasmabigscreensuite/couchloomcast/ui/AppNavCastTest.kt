@@ -289,6 +289,21 @@ class AppNavCastTest {
         rule.onNodeWithContentDescription("Choose Violet Hour").assertExists()
     }
 
+    @Test fun theTvsReasonForHavingNoAppIsShown() {
+        val r = WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.next("resolve-uncontrollable.json"))
+        h.api.onResolve = { r.copy(candidates = r.candidates.map { it.copy(actions = listOf("ask", "queue")) }) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithContentDescription("Choose Alpine Light").performClick()
+        val why = "Stremio TV is installed but cannot be controlled."
+        rule.onNodeWithText(why).assertExists()
+        rule.onNodeWithText("Add to queue").assertIsEnabled()
+        h.api.fail["command"] = { io.github.plasmabigscreensuite.couchloomcast.net.ApiException("unavailable", "The TV says: no control hook", 409, null) }
+        rule.onNodeWithText("Ask on TV").performClick()
+        snack("The TV says: no control hook")
+        assertEquals(null, h.c.ui.value.commands.single().body.player)
+    }
+
     @Test fun aRefusedCastSaysWhy() {
         h.launch(host)
         preview()

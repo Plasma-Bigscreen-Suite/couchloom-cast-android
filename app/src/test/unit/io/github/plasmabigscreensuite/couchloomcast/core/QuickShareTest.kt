@@ -99,6 +99,16 @@ class QuickShareTest {
         assertEquals(Decision.Send("play_now", "stremio"), decide(stremio.copy(availability = "launchable", default = true)))
     }
 
+    @Test fun anAppThatCantBeControlledIsExplainedInTheTvsWords() {
+        val r: ResolveResponse = WireJson.decodeFromJsonElement(Fixtures.next("resolve-uncontrollable.json"))
+        assertEquals(Decision.Blocked("Stremio TV is installed but cannot be controlled; its control hook is missing"), QuickShare.decide(r, device))
+        assertEquals(Decision.Blocked("Stremio TV is installed but cannot be controlled."), QuickShare.decide(r.copy(problem = ProblemInfo("player_unreachable")), device))
+        assertEquals("several, none of which opens", Decision.Blocked(r.problem!!.message), QuickShare.decide(r.copy(candidates = r.candidates + r.candidates), device))
+        // One of them can be opened: that is a choice.
+        val open = resolved("resolve-matched.json").candidates.single()
+        assertEquals(Decision.Review(Reason.PROBLEM), QuickShare.decide(r.copy(candidates = r.candidates + open), device))
+    }
+
     @Test fun aMusicSearchIsSentLikeAnyItem() {
         val one = resolved("resolve-matched.json")
         val search = one.candidates.single().copy(media = Media("music_search", title = "Get Lucky"), players = listOf(PlayerOption("couchside", "Couchside", default = true)))

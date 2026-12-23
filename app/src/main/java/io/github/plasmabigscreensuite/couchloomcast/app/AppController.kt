@@ -403,9 +403,11 @@ class AppController(
         val r = p.resolve ?: return null
         val c = r.candidates.getOrNull(p.candidate) ?: return null
         val a = api ?: return null
+        // With no app that can open it now, the TV decides: it queues for one that is only away, or says why it can't.
+        val player = p.player.takeUnless { c.players.all { it.problem != null } }
         val body = CommandBody(
             commandId = p.commandId, tvId = p.tvId, previewId = r.previewId, candidate = p.candidate, action = action,
-            player = p.player, startTime = if (p.startTimeOn) c.startTime else null,
+            player = player, startTime = if (p.startTimeOn) c.startTime else null,
             rememberPlayer = p.rememberPlayer, private = u.settings.privateSession,
         )
         val cmd = OutgoingCommand(body, p.tvName, c.media.label, c.media.artwork, players = c.players.associate { it.id to it.name },

@@ -110,7 +110,7 @@ A link goes straight to the TV only when all of these are true. Otherwise nothin
 4. The TV's resolver found exactly one title, without a problem and without asking to confirm a title match, and has a default player for it. A search that the TV puts first also counts: the TV shows it in Couchside and nothing plays until someone picks a result.
 5. Your device is allowed to start it: the first of the TV's offered actions that your interrupt level allows (*Play now* if allowed, else *Ask on TV*). Guests and devices the TV blocks always get the preview.
 
-When the TV reports a problem but offers candidates (for example several titles with the same name), the preview lists them as choices; picking one sends it.
+When no app on the TV can open the title now, the sheet gives the TV’s reason (for example *Stremio TV is installed but cannot be controlled*); **Change** still lets you add it to the queue for an app that is only not answering. When the TV reports a problem but offers candidates (for example several titles with the same name), the preview lists them as choices; picking one sends it.
 
 ### Links that come with a picture
 
