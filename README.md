@@ -55,6 +55,8 @@ To use the released app instead, download `couchloom-cast-X.Y.Z.apk` from the [r
 
 A portrait screen uses the same limits turned. If the phone has no hardware encoder that keeps up, it sends 720p at 30 instead; while you mirror, the Quality row says what is really used. On a slow or lossy network the app lowers the bitrate first and the picture's size second, and goes back up when the network recovers. **Connection details**, off by default, shows the numbers while you mirror. The app measures its own connection once a second to do this; nothing leaves the two devices.
 
+**Share device audio**, off by default, sends what the phone plays along with the picture (Android 10 and later, and a TV whose receiver supports it). Turning it off or on while you mirror takes effect at once; a session started without it needs a new start. The phone keeps playing too. Apps can opt out of being captured, and calls are never captured: those stay silent on the TV.
+
 The phone and the TV talk to each other directly, with no STUN or TURN server. On separate networks (VLANs), the router must allow UDP between them as well as the TV's TCP port 8771. A VPN on the phone can block it too.
 
 ## Updates

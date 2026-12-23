@@ -140,7 +140,7 @@ class CouchloomApplicationFactoriesTest {
         val app = ApplicationProvider.getApplicationContext<BareApp>()
         assertTrue(app.sealer() is KeystoreSealer)
         assertTrue(app.api(Endpoint("192.0.2.10", 8771, "pin", "tok")) is CastApi)
-        assertTrue(app.newMirrorTransport(app) is WebRtcMirrorTransport)
+        assertTrue(app.newMirrorTransport(app, app.newMirrorAudio(app) {}) is WebRtcMirrorTransport)
         assertTrue(app.newMirrorAudio(app) {} is WebRtcAudioSender)
         assertTrue(app.controller.ui.value.tvs.isEmpty())
     }

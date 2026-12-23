@@ -45,7 +45,8 @@ class MirrorAudioSessionTest {
         assertTrue(s.start(projection())); idle()
         want(false); want(true)
         assertEquals(listOf("start", "enabled true", "enabled false", "enabled true"), sender.calls)
-        s.answered(answer)
+        assertEquals(MirrorAudioSdp.offer(answer), s.offer(answer))
+        assertEquals(MirrorAudioSdp.answer(answer), s.answer(answer))
         assertEquals("the audio stays in the session", true, audio.included)
         s.stop()
         assertNull(audio.included)
@@ -58,7 +59,8 @@ class MirrorAudioSessionTest {
         assertEquals(false, audio.included)
         assertEquals(MirrorAudio.TV_CANNOT, audio.note)
         assertFalse(s.start(projection()))
-        s.answered("v=0\r\n")
+        assertEquals("a picture-only session is left as it is", answer, s.offer(answer))
+        assertEquals("v=0\n", s.answer("v=0\n"))
         s.failed(); idle()
         assertTrue(sender.calls.isEmpty())
     }
@@ -66,7 +68,8 @@ class MirrorAudioSessionTest {
     @Test fun anAnswerWithoutTheAudioEndsTheCapture() {
         val s = session()
         s.start(projection()); idle()
-        s.answered(answer.replace("recvonly", "inactive"))
+        val declined = answer.replace("recvonly", "inactive")
+        assertEquals(declined, s.answer(declined))
         assertEquals("stop", sender.calls.last())
         assertEquals(MirrorAudio.TV_CANNOT, audio.note)
     }

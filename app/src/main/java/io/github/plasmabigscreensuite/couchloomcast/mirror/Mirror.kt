@@ -28,6 +28,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.MirrorRateControl
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSizing
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudioSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +86,7 @@ interface MirrorTransport {
 class MirrorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var transport: MirrorTransport? = null
+    private var audio: MirrorAudioSession? = null
     private var link: MirrorLink? = null
     private var mirrorId: String? = null
     private var signalJob: Job? = null
@@ -113,7 +115,10 @@ class MirrorService : Service() {
         controller.acquire()
         controller.mirrorPhase(MirrorUi.Phase.CONNECTING)
         scope.launch {
-            val session = controller.mirrorCreate(app.encoders)
+            val sound = MirrorAudioSession(controller, app.newMirrorAudio(this@MirrorService) { audio?.failed() }, scope).also { audio = it }
+            val session = sound.create(app.encoders)
+            // Stopped while the TV was answering: it must not wait for a phone that is gone.
+            if (stopped) { sound.stop(); session?.let { controller.mirrorStopRemote(it.id) }; return@launch }
             if (session == null) { finish("The TV couldn’t start mirroring. Nothing was captured."); return@launch }
             val id = session.id
             mirrorId = id
@@ -124,10 +129,10 @@ class MirrorService : Service() {
             link = l
             content = displaySize()
             val first = fitted(p).also { size = it }
-            val t = app.newMirrorTransport(this@MirrorService).also { transport = it }
+            val t = app.newMirrorTransport(this@MirrorService, sound).also { transport = it }
             signalJob = controller.mirrorSignals.filter { it["mirror_id"]?.jsonPrimitive?.content == id }
                 .onEach { signal -> l.remote(signal).forEach(::apply) }.launchIn(scope)
-            t.start(result, first.first, first.second, p, listener(l))
+            t.start(result, first.first, first.second, p, listener(l, sound))
             // A link that never connects is a failure, not something to keep trying in the background.
             // The TV gives up after 20 s and says why; this wait is a little longer so its reason wins.
             delay(CONNECT_WAIT_MS)
@@ -136,9 +141,9 @@ class MirrorService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun listener(l: MirrorLink) = object : MirrorTransport.Listener {
+    private fun listener(l: MirrorLink, sound: MirrorAudioSession) = object : MirrorTransport.Listener {
         private fun later(block: () -> Unit) { scope.launch { block() } }
-        override fun offer(sdp: String) = later { apply(l.offer(sdp)) }
+        override fun offer(sdp: String) = later { apply(l.offer(sound.offer(sdp))) }
         override fun candidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) = later { apply(l.localCandidate(candidate, sdpMid, sdpMLineIndex)) }
         override fun gatheringComplete() = later { apply(l.gatheringComplete()) }
         override fun iceState(state: String) = later { apply(l.ice(state)) }
@@ -151,7 +156,7 @@ class MirrorService : Service() {
     private fun apply(step: MirrorLink.Step?) {
         val t = transport ?: return
         when (step) {
-            is MirrorLink.Step.ApplyAnswer -> t.applyAnswer(step.sdp)
+            is MirrorLink.Step.ApplyAnswer -> t.applyAnswer(audio!!.answer(step.sdp))
             is MirrorLink.Step.AddCandidate -> t.addCandidate(step.candidate, step.sdpMid, step.sdpMLineIndex)
             MirrorLink.Step.Connected -> {
                 (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId, quality = plan?.summary)
@@ -243,6 +248,8 @@ class MirrorService : Service() {
         watching?.cancel()
         turning?.cancel()
         Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")
+        // Also when no transport ever started: the capture ends and the switch shows no session.
+        audio?.stop()
         transport?.stop(); transport = null
         mirrorId?.let { controller.mirrorStopRemote(it) }
         controller.mirrorPhase(if (failure != null) MirrorUi.Phase.FAILED else MirrorUi.Phase.STOPPED, failure)

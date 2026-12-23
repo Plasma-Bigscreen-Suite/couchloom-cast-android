@@ -43,9 +43,13 @@ class MirrorAudioSession(
         return true
     }
 
-    /** The TV's answer: a TV that leaves the audio out gets none, and the capture ends. */
-    fun answered(sdp: String) {
+    /** The phone's offer as the TV gets it. Without audio in it, it goes out as it is. */
+    fun offer(sdp: String): String = if (included) MirrorAudioSdp.offer(sdp) else sdp
+
+    /** The TV's answer as the phone applies it. A TV that leaves the audio out gets none, and the capture ends. */
+    fun answer(sdp: String): String {
         if (included && !MirrorAudioSdp.accepted(sdp)) drop(MirrorAudio.TV_CANNOT)
+        return if (included) MirrorAudioSdp.answer(sdp) else sdp
     }
 
     /** The capture broke (any thread): the picture goes on without it. */

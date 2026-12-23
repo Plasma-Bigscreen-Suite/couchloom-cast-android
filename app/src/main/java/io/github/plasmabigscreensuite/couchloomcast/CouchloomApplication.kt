@@ -83,7 +83,7 @@ open class CouchloomApplication : Application() {
     protected open fun newSealer(): TokenSealer = KeystoreSealer()
     protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi = CastApi(endpoint, onPinSeen)
     open val encoders: EncoderAbility by lazy { PhoneEncoders() }
-    open fun newMirrorTransport(context: Context): MirrorTransport = WebRtcMirrorTransport(context)
+    open fun newMirrorTransport(context: Context, audio: MirrorAudioSender): MirrorTransport = WebRtcMirrorTransport(context, audio)
     open fun newMirrorAudio(context: Context, onFailed: () -> Unit): MirrorAudioSender = WebRtcAudioSender(context, PlaybackAudioSource(context), onFailed)
 
     fun deviceName(): String =

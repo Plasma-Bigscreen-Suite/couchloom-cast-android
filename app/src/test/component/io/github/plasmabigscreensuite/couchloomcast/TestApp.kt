@@ -13,10 +13,12 @@ import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
 import io.github.plasmabigscreensuite.couchloomcast.mirror.MirrorTransport
+import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudioSender
 import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
+import io.github.plasmabigscreensuite.couchloomcast.testing.FakeAudioSender
 import io.github.plasmabigscreensuite.couchloomcast.testing.FakeReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
 import kotlinx.serialization.json.JsonObject
@@ -38,7 +40,11 @@ class TestApp : CouchloomApplication() {
         override fun hardware(codec: String) = codec in hardware
         override fun keepsUp(codec: String, width: Int, height: Int, fps: Int) = codec in hardware
     }
-    override fun newMirrorTransport(context: Context): MirrorTransport { transport.created++; return transport }
+    val sound = FakeAudioSender()
+    /** Speaks for libwebrtc when the audio capture breaks. */
+    lateinit var soundFailed: () -> Unit
+    override fun newMirrorAudio(context: Context, onFailed: () -> Unit): MirrorAudioSender { soundFailed = onFailed; return sound }
+    override fun newMirrorTransport(context: Context, audio: MirrorAudioSender): MirrorTransport { transport.created++; transport.audio = audio; return transport }
 
     /** Pairs the fixture TV at [host]:[port] and connects to it. */
     fun pair(host: String = "192.0.2.10", port: Int = 8771, pin: String = TEST_PIN, connect: Boolean = true): PairedTv {
@@ -54,6 +60,7 @@ fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
 /** Records what the mirror service asks of the transport and lets a test speak for libwebrtc. */
 class FakeMirrorTransport : MirrorTransport {
+    lateinit var audio: MirrorAudioSender
     val calls = mutableListOf<String>()
     var created = 0
     var result: Intent? = null

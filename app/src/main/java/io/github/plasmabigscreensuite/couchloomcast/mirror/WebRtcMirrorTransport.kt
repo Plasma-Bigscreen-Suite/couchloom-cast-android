@@ -36,8 +36,8 @@ import org.webrtc.VideoTrack
  * WebRTC sender (io.getstream:stream-webrtc-android, a maintained build of libwebrtc with no Play
  * services). Media is encrypted with DTLS-SRTP as WebRTC requires; signalling uses the TV's
  * authenticated events socket. Host candidates only: no STUN/TURN, the stream stays on the LAN.
- * The one [MediaProjection] is made here and shared with [audio]; without [audio] the offer has
- * video only.
+ * The one [MediaProjection] is made here and shared with [audio]; without [MirrorPlan.audio] the offer
+ * has video only.
  *
  * Only glue to the native library lives here; what to send and when is [MirrorLink]'s, the numbers
  * are [MirrorPlan]'s and [MirrorRateControl]'s, all in tested code.
@@ -48,7 +48,7 @@ import org.webrtc.VideoTrack
  * never got a picture. The factory now also has decoders: libwebrtc aborts the whole app when it
  * sets up a video section without a decoder factory, even a send-only one.
  */
-class WebRtcMirrorTransport(private val context: Context, private val audio: MirrorAudioSender? = null) : MirrorTransport {
+class WebRtcMirrorTransport(private val context: Context, private val audio: MirrorAudioSender) : MirrorTransport {
     private var egl: EglBase? = null
     private var factory: PeerConnectionFactory? = null
     private var projection: MediaProjection? = null
@@ -134,7 +134,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
             .onFailure { Log.w(TAG, "codec order not applied: ${it.message}") }
         limitEncoder()
         peer.setBitrate(plan.floorKbps * 1000, plan.startKbps * 1000, plan.maxKbps * 1000)
-        if (withSound) sound?.attach(f, peer, STREAM)
+        if (withSound) audio.attach(f, peer, STREAM)
         peer.createOffer(object : SdpAdapter() {
             override fun onCreateSuccess(sdp: SessionDescription) {
                 peer.setLocalDescription(object : SdpAdapter() {
@@ -184,7 +184,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
 
     override fun stop() {
         listener = null
-        audio?.stop()
+        audio.stop()
         runCatching { capturer?.stopCapture() }
         capturer = null
         projection?.unregisterCallback(projectionEvents)
@@ -193,7 +193,7 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
         pc?.dispose(); pc = null
         track?.dispose(); track = null
         source?.dispose(); source = null
-        audio?.dispose()
+        audio.dispose()
         helper?.dispose(); helper = null
         factory?.dispose(); factory = null
         egl?.release(); egl = null
