@@ -36,9 +36,10 @@ jobs:
       android-sdk-packages: platforms;android-37.2 build-tools;37.0.0
       # Three levels of JVM tests (docs/COVERAGE.md); -Pcouchloom.testLevel compiles one level's
       # directory under app/src/test, and :app:coverageReport writes its JaCoCo XML
-      # (app/build/reports/jacoco/coverageReport/coverageReport.xml).
+      # (app/build/reports/jacoco/coverageReport/coverageReport.xml). The debug build
+      # has to succeed; the unit job makes it because it is a short one and lint is a long one.
       unit: >-
-        :app:testDebugUnitTest :app:coverageReport -Pcouchloom.testLevel=unit
+        :app:testDebugUnitTest :app:coverageReport :app:assembleDebug -Pcouchloom.testLevel=unit
       # Robolectric and local-socket tests, including the screenshot test. It renders every phone
       # screen (record mode, into app/build/ci-screens, kept as the run's files-component artifact)
       # without comparing pixels: Robolectric's native graphics renders differently on macOS,
@@ -53,11 +54,10 @@ jobs:
         :app:testDebugUnitTest :app:coverageReport -Pcouchloom.testLevel=integration
       artifacts: app/build/ci-screens/*.png
       # Android lint fails on errors and reports warnings (lint { abortOnError = true } in
-      # app/build.gradle.kts); the debug build has to succeed; and no edit may give a dismissed
-      # CodeQL unpinned-tag alert a new fingerprint (tools/check_codeql_fingerprints.py).
+      # app/build.gradle.kts); and no edit may give a dismissed CodeQL unpinned-tag alert a new
+      # fingerprint (tools/check_codeql_fingerprints.py).
       lint: |
         android lint: ./gradlew :app:lintDebug
-        debug build: ./gradlew :app:assembleDebug
         codeql fingerprints: python3 tools/check_codeql_fingerprints.py
 
   report:
@@ -73,8 +73,9 @@ jobs:
       # with a reason each (coverageExcludes in app/build.gradle.kts, docs/COVERAGE.md).
       gates: combined=100
 
+  # Only reads the commits and tags, so it runs at the start: the build job needs this version.
+  # Nothing is published before the report passes (publish needs it).
   version:
-    needs: report
     if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     permissions:
       contents: read
@@ -84,8 +85,9 @@ jobs:
       # before, so any versionCode is above the ones already out.
       initial-version: "0.1.0"
 
-  # The release APK (minified, signed with the release key) is built only for a release from main;
-  # its signature is checked before anything is published. Pull requests do not build it.
+  # The release APK (minified, signed with the release key) is built only for a release from main,
+  # alongside the tests; its signature is checked before anything is published. Pull requests do
+  # not build it: version is skipped there, and with it this job and its signing secrets.
   build:
     needs: version
     if: needs.version.outputs.release == 'true'
@@ -206,8 +208,9 @@ jobs:
           overwrite: true # a re-run of build replaces the earlier attempt's artifact
           if-no-files-found: error
 
+  # Only after the report passed (a needed job that failed skips it), with release-apk from build.
   publish:
-    needs: [version, build]
+    needs: [version, build, report]
     if: needs.version.outputs.release == 'true'
     permissions:
       contents: write
