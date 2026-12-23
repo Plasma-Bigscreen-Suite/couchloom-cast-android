@@ -272,7 +272,7 @@ class AppController(
      * finished opening, because what it said about them meanwhile is lost. Never resend here.
      */
     private suspend fun reconcile(tv: PairedTv, a: ReceiverApi) {
-        for (cmd in _ui.value.commands.filter { it.phase != OutgoingCommand.Phase.SENDING && (it.unconfirmed || CastProgress.stage(it).pending) }) {
+        for (cmd in _ui.value.commands.filter { it.phase != OutgoingCommand.Phase.SENDING && CastProgress.stage(it).let { s -> s.pending || s == CastStage.UNCONFIRMED } }) {
             val r = lookUp(cmd, tv.tvId, a)
             // The share sheet says it itself.
             if (r is Reconciliation.Known && cmd.phase == OutgoingCommand.Phase.UNCERTAIN && _ui.value.quick?.commandId != cmd.commandId) {

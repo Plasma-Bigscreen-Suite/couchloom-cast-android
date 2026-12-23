@@ -34,7 +34,8 @@ class CastProgressTest {
         check(at(Status.OPENING, Detail(phase = "resolving")), CastStage.RESOLVING, "Finding it on Living Room TV…")
         check(at(Status.OPENING, Detail(phase = "opening_app")), CastStage.OPENING, "Opening in Stremio TV…")
         check(at(Status.OPENING, Detail(phase = "searching", player = "couchside")), CastStage.SEARCHING, "Searching in Couchside…", "Pick the right result on the TV.")
-        check(at(Status.OPENING, Detail("uncertain", "Checking with the TV app")), CastStage.CHECKING, "Checking with Living Room TV…", "It may already be there, so it isn’t sent again.")
+        check(at(Status.OPENING, Detail("uncertain", "Stremio TV accepted this but has not confirmed that it plays")), CastStage.UNCONFIRMED,
+            "Living Room TV hasn’t confirmed this", "Look at the TV before you send it again: it may have opened.")
         check(at(Status.OPENING).copy(unconfirmed = true), CastStage.UNCONFIRMED, "Living Room TV hasn’t confirmed this", "Look at the TV before you send it again: it may have opened.")
         // A status or phase from a newer TV is not success either.
         check(at("buffering", Detail(phase = "warming_up")), CastStage.OPENING, "Opening in Stremio TV…")

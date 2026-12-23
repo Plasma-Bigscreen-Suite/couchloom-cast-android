@@ -374,6 +374,19 @@ class QuickShareControllerTest {
         assertEquals(CastStage.PLAYING, h.ui.quickStage)
     }
 
+    @Test fun theTvsOwnDoubtIsShownAndSettledLater() = runTest {
+        val h = opening()
+        h.api.emit(h.event(Status.OPENING, Detail("uncertain", "Stremio TV accepted this but has not confirmed that it plays"))); runCurrent()
+        assertEquals(CastStage.UNCONFIRMED, h.ui.quickStage)
+        h.c.quickRetry(); runCurrent()
+        assertEquals("never sent again", 1, h.commands.size)
+        // It is asked about again after a reconnect.
+        h.api.onCommandStatus = { CommandResult(it, Status.READY) }
+        h.api.drop(); runCurrent()
+        h.c.retryConnection(); runCurrent()
+        assertEquals(CastStage.READY, h.ui.quickStage)
+    }
+
     @Test fun approvalMayTakeLonger() = runTest {
         val h = h()
         h.api.onCommand = { CommandResult(it.commandId, Status.AWAITING) }

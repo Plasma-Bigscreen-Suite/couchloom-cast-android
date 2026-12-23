@@ -10,7 +10,7 @@ enum class CastStage(
     val success: Boolean = false,
 ) {
     SENDING(pending = true),
-    /** The TV may have this cast, or its app may have opened it: the TV is being asked. */
+    /** The TV may have this cast: it is being asked. */
     CHECKING(pending = true),
     AWAITING(pending = true),
     RESOLVING(pending = true),
@@ -25,7 +25,7 @@ enum class CastStage(
     ENDED, DECLINED, EXPIRED, CANCELED, FAILED,
     /** The TV doesn't know it: most likely it never arrived. It may be sent again under its id. */
     NOT_RECEIVED,
-    /** The TV never said how it ended. It may have worked, so it is not sent again. */
+    /** The TV never said how it ended, or says it can't tell. It may have worked, so it is not sent again. */
     UNCONFIRMED,
 }
 
@@ -56,7 +56,8 @@ object CastProgress {
         Status.FAILED -> CastStage.FAILED
         // `opening`, and any status a newer TV may add: never taken for success.
         else -> when {
-            detail?.code == "uncertain" -> CastStage.CHECKING
+            // The TV has waited for its app and could not see the item open.
+            detail?.code == "uncertain" -> CastStage.UNCONFIRMED
             detail?.phase == "resolving" -> CastStage.RESOLVING
             detail?.phase == "searching" -> CastStage.SEARCHING
             else -> CastStage.OPENING
