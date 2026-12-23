@@ -80,6 +80,9 @@ class FakeReceiver : AutoCloseable {
     /** What `/api/v1/resolve` answers with (a fixture in `responses/`). */
     @Volatile var resolveFixture = "resolve.json"
 
+    /** The status a started command (not queued, not asked) reports: `playing`, or `opening` while the player loads. */
+    @Volatile var startStatus = "playing"
+
     /** A phone paired earlier, with [token]. */
     @Synchronized fun trust(token: String) { tokens += token }
 
@@ -190,7 +193,7 @@ class FakeReceiver : AutoCloseable {
             val action = b["action"]!!.jsonPrimitive.content
             val queued = action == "queue"
             // Asking waits for someone at the TV; playing now starts at once.
-            val status = when (action) { "queue" -> "queued"; "ask" -> "awaiting_approval"; else -> "playing" }
+            val status = when (action) { "queue" -> "queued"; "ask" -> "awaiting_approval"; else -> startStatus }
             if (queued) {
                 val items = snapshot["queue"]!!.jsonObject["items"]!!.jsonArray
                 val item = JsonObject(items.first().jsonObject + mapOf(
@@ -207,10 +210,10 @@ class FakeReceiver : AutoCloseable {
         return ok(result)
     }
 
-    /** Only a request still waiting on the TV can be taken back; anything further along is a conflict. */
+    /** Like the receiver, only a request still waiting on the TV or in the queue can be taken back; anything further along (opening, playing) is a conflict. */
     private fun cancel(id: String): MockResponse {
         val c = commands[id] ?: return error(404, "not_found", "No such command.")
-        if (c["status"]!!.jsonPrimitive.content != "awaiting_approval") return error(409, "conflict", "It already started.")
+        if (c["status"]!!.jsonPrimitive.content !in setOf("awaiting_approval", "queued")) return error(409, "conflict", "It already started.")
         commands[id] = JsonObject(c + ("status" to JsonPrimitive("canceled")))
         emit("command", buildJsonObject { put("command_id", id); put("status", "canceled") })
         return ok(buildJsonObject { put("ok", true) })

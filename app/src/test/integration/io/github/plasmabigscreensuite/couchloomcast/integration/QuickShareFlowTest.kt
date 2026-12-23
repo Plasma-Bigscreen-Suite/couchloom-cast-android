@@ -93,6 +93,21 @@ class QuickShareFlowTest {
         assertEquals(1, posted)
     }
 
+    @Test fun undoWhileTheTvIsOpeningItMeetsAConflictAndSaysSo() {
+        tv.resolveFixture = "resolve-matched.json"
+        tv.allowInterrupt("play_now")
+        tv.startStatus = "opening"
+        share("https://www.imdb.com/title/tt0111161/?ref_=ext_shr_lnk")
+        eventually("the confirmation") { ui.quick?.phase == QuickShareUi.Phase.SENT }
+        eventually("the TV's status") { ui.commands.single().result?.status == Status.OPENING }
+        // Opening can't be canceled any more: the TV answers 409 and nothing it plays is this share to stop.
+        onMain { c.quickUndo() }
+        eventually("the undo answer") { ui.quick?.phase == QuickShareUi.Phase.CANT_UNDO }
+        assertTrue(tv.log.toString(), tv.log.contains("POST /api/v1/commands/${q.commandId}/cancel"))
+        assertEquals("the cast is left as it was", Status.OPENING, ui.commands.single().result?.status)
+        assertEquals(1, posted)
+    }
+
     @Test fun anAskIsSentOnceAndUndoTakesItBack() {
         share("https://youtu.be/ALPINELIGHT?si=Qw3rTy&t=734")
         eventually("the confirmation") { ui.quick?.phase == QuickShareUi.Phase.SENT }
