@@ -18,16 +18,12 @@ object QuickShare {
         CHOOSE_TV,
         /** The TV was removed or its identity changed: it needs pairing again. */
         TV_UNUSABLE,
-        /** The TV didn't answer in time. */
-        OFFLINE,
-        /** The TV reported a problem (no match, sign-in, DRM …), possibly with choices. */
+        /** The TV reported a problem (no match, sign-in, DRM …) and offers choices. */
         PROBLEM,
         /** The match needs confirming (several matches, or matched by title only). */
         AMBIGUOUS,
         /** Several candidates. */
         CHOICES,
-        /** Nothing the TV can open. */
-        NOTHING_FOUND,
         /** No default player for the match on this TV. */
         NO_PLAYER,
         /** A guest's cast needs approval on the TV. */
@@ -45,15 +41,16 @@ object QuickShare {
     }
 
     /**
-     * Which TV a share goes to. A direct-share target names its TV; otherwise the only paired TV, or
-     * the default TV for sharing. Never a guess between several.
+     * Which TV a share goes to: the one a direct-share target names, else the default TV for sharing,
+     * else the only paired TV. A TV that was named but is gone or needs pairing again is never replaced
+     * by another one, and there is no guess between several: the person chooses.
      */
     fun target(tvs: List<TvRef>, enabled: Boolean, defaultTvId: String?, shortcutTvId: String?, links: Int): Target {
         if (!enabled) return Target.Review(Reason.OFF)
         if (links > 1) return Target.Review(Reason.SEVERAL_LINKS)
         if (tvs.isEmpty()) return Target.Review(Reason.NO_TV)
-        val tv = tvs.firstOrNull { it.tvId == shortcutTvId } ?: tvs.singleOrNull() ?: tvs.firstOrNull { it.tvId == defaultTvId }
-            ?: return Target.Review(Reason.CHOOSE_TV)
+        val named = shortcutTvId ?: defaultTvId
+        val tv = (if (named != null) tvs.firstOrNull { it.tvId == named } else tvs.singleOrNull()) ?: return Target.Review(Reason.CHOOSE_TV)
         return if (tv.usable) Target.Tv(tv.tvId) else Target.Review(Reason.TV_UNUSABLE)
     }
 
@@ -61,24 +58,34 @@ object QuickShare {
         /** Send candidate 0 with [action] (the preview's primary action) and the default [player]. */
         data class Send(val action: String, val player: String) : Decision
         data class Review(val reason: Reason) : Decision
+        /** The TV can't open this and offers no choice: [message] says why, and nothing is sent. */
+        data class Blocked(val message: String) : Decision
     }
 
     /** Sends only one unambiguous candidate with a default player and an action this phone may use. */
     fun decide(r: ResolveResponse, you: You?): Decision {
+        if (r.candidates.isEmpty()) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: NOTHING_FOUND)
         if (r.problem != null) return Decision.Review(Reason.PROBLEM)
         if (r.ambiguous) return Decision.Review(Reason.AMBIGUOUS)
-        val c = r.candidates.singleOrNull() ?: return Decision.Review(if (r.candidates.isEmpty()) Reason.NOTHING_FOUND else Reason.CHOICES)
-        val player = c.players.firstOrNull { it.default } ?: return Decision.Review(Reason.NO_PLAYER)
+        val c = r.candidates.singleOrNull() ?: return Decision.Review(Reason.CHOICES)
+        val player = c.players.firstOrNull { it.default && it.problem == null }
+            ?: return blocked(c.players)?.let(Decision::Blocked) ?: Decision.Review(Reason.NO_PLAYER)
         if (you?.role == "guest") return Decision.Review(Reason.GUEST)
         val primary = ActionLabels.primary(c.actions, you?.permissions?.interrupt ?: "ask") ?: return Decision.Review(Reason.NO_PERMISSION)
         return Decision.Send(primary.action, player.id)
     }
 
+    /** When none of [players] can be used: what is wrong, of an installed one if there is one. */
+    private fun blocked(players: List<PlayerOption>): String? =
+        if (players.any { it.problem == null }) null else (players.firstOrNull { it.availability != "missing" } ?: players.firstOrNull())?.problem
+
+    const val NOTHING_FOUND = "This TV can’t open that link."
+
     /** Statuses a cast can still be taken back from with the cancel call. */
     val cancellable = setOf(Status.AWAITING, Status.QUEUED, Status.OPENING)
 }
 
-/** The words on the quick-share confirmation. */
+/** How the quick-share sheet names what was shared; how far it got is [CastProgress]. */
 object QuickShareText {
     private val year = Regex("""^(\d{4})\b""")
 
@@ -86,22 +93,5 @@ object QuickShareText {
     fun title(media: Media): String {
         val y = media.subtitle?.let { year.find(it)?.groupValues?.get(1) }
         return if (y != null && media.type in setOf("movie", "series", "episode")) "${media.title} ($y)" else media.title
-    }
-
-    /** One line for where the cast stands, from the TV's latest status ([status] null: just sent). */
-    fun line(status: String?, action: String, title: String, player: String, tvName: String, detail: String? = null): String = when (status) {
-        null -> if (action == "ask") "Asking $tvName to play $title" else "Opening $title in $player"
-        Status.AWAITING -> "$tvName is asking whether to play $title"
-        Status.OPENING -> "Opening $title in $player"
-        Status.READY -> "$title is ready in $player"
-        Status.PLAYING -> "Playing $title in $player"
-        Status.PAUSED -> "$title is paused in $player"
-        Status.QUEUED -> "Added $title to the queue on $tvName"
-        Status.DECLINED -> "$tvName declined $title"
-        Status.EXPIRED -> "Nobody answered on $tvName in time"
-        Status.CANCELED -> "Canceled. Nothing plays from this share."
-        Status.ENDED -> "$title has ended"
-        Status.FAILED -> detail ?: "$player couldn’t open $title"
-        else -> status
     }
 }

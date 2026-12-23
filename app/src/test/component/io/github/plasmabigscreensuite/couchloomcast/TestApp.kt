@@ -87,7 +87,7 @@ class TypedProvider : ContentProvider() {
         val p = uri.path ?: return null
         if (p.endsWith("/boom")) throw SecurityException("no grant")
         return when (p.substringAfterLast('.', "")) {
-            "mp4" -> "video/mp4"; "jpg" -> "image/jpeg"; "mp3" -> "audio/mpeg"; "txt" -> "text/plain"; else -> null
+            "mp4" -> "video/mp4"; "jpg" -> "image/jpeg"; "png" -> "image/png"; "mp3" -> "audio/mpeg"; "txt" -> "text/plain"; else -> null
         }
     }
     /** Name and size by file name: `gone*` has no cursor, `empty*` no row, `unsized*` no size, `huge*` 9 GB, others 1000 bytes. */

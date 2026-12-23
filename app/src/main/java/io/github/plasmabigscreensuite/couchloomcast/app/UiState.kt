@@ -1,10 +1,13 @@
 package io.github.plasmabigscreensuite.couchloomcast.app
 
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
+import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
+import io.github.plasmabigscreensuite.couchloomcast.core.MediaApp
 import io.github.plasmabigscreensuite.couchloomcast.core.QuickShare
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
@@ -52,7 +55,10 @@ data class PreviewUi(
 /** Quick share: a shared link on its way to the TV, shown on the share sheet. */
 data class QuickShareUi(
     val phase: Phase,
-    val url: String = "",
+    /** What was shared, for trying again. */
+    val share: PendingShare.Links? = null,
+    /** The TV of the direct-share target the person tapped, if any. */
+    val shortcutTvId: String? = null,
     val tvId: String? = null,
     val tvName: String? = null,
     /** Why the full app takes over ([Phase.REVIEW]). */
@@ -60,13 +66,31 @@ data class QuickShareUi(
     /** On review: the preview is already resolved, so the app opens it rather than taking the share again. */
     val opensPreview: Boolean = false,
     val commandId: String? = null,
-    val action: String? = null,
     val media: Media? = null,
-    val playerName: String? = null,
     /** A refusal, a failure, or why Undo couldn't work. */
     val message: String? = null,
+    /** The files that came along ([Phase.CHOOSE], [Phase.PICTURE_ONLY]); sent only when the person says so. */
+    val files: PendingShare.Files? = null,
+    /** The app that gave only a picture ([Phase.PICTURE_ONLY]). */
+    val app: MediaApp? = null,
 ) {
-    enum class Phase { CONNECTING, CHECKING, SENDING, SENT, REVIEW, REFUSED, FAILED, UNDOING, UNDONE, STOPPED, CANT_UNDO }
+    enum class Phase {
+        /** The link or the files: the person decides. */
+        CHOOSE,
+        /** A media app shared a picture and no link. */
+        PICTURE_ONLY,
+        CONNECTING, CHECKING, SENDING,
+        /** The command went out; how it goes is in the command itself ([CastProgress]). */
+        SENT,
+        REVIEW, REFUSED,
+        /** The TV didn't answer; nothing was sent. */
+        OFFLINE,
+        /** The TV can't open it; nothing was sent. */
+        BLOCKED,
+        UNDOING, UNDONE, STOPPED, CANT_UNDO,
+    }
+
+    val url: String get() = share?.chosen?.url ?: ""
 }
 
 data class TransferUi(
@@ -139,6 +163,9 @@ data class AppUi(
     val activeTv: PairedTv? get() = tvs.firstOrNull { it.tvId == activeTvId }
     /** Whether the active TV plays phone audio while mirroring; null until it said so. */
     val tvPlaysAudio: Boolean? get() = mirrorAudio.tvPlays.takeIf { mirrorAudio.tvId == activeTvId }
+    fun command(id: String?): OutgoingCommand? = commands.lastOrNull { it.commandId == id }
+    /** How far the quick share's cast has got, once it was sent. */
+    val quickStage: CastStage? get() = command(quick?.commandId)?.let(CastProgress::stage)
     val uncertain: OutgoingCommand? get() = commands.lastOrNull {
         it.phase == OutgoingCommand.Phase.UNCERTAIN || it.phase == OutgoingCommand.Phase.NOT_RECEIVED
     }

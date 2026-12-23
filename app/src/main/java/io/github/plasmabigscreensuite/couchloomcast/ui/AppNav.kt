@@ -34,6 +34,8 @@ import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
 import io.github.plasmabigscreensuite.couchloomcast.app.TransferUi
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
+import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PairTarget
@@ -49,6 +51,7 @@ import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.net.DiscoveredTv
 import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
 import io.github.plasmabigscreensuite.couchloomcast.qr.QrScanScreen
+import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Dest
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
@@ -164,11 +167,12 @@ fun CouchloomNav(
         when (cmd.phase) {
             OutgoingCommand.Phase.UNCERTAIN -> go(Routes.OFFLINE)
             OutgoingCommand.Phase.REJECTED -> controller.notice(cmd.result?.detail?.message ?: "The TV refused this cast.")
-            else -> when (cmd.result?.status) {
-                Status.QUEUED -> { controller.notice("Added to the queue on ${cmd.tvName}."); tab(Dest.Queue) }
-                Status.READY -> go(Routes.READY)
-                Status.AWAITING -> go(Routes.STATUS)
-                else -> { nav.popBackStack(Dest.Home.route, false); startRemoteIfAllowed(host, ui.settings.mediaControls) }
+            else -> when (CastProgress.stage(cmd)) {
+                CastStage.QUEUED -> { controller.notice("Added to the queue on ${cmd.tvName}."); tab(Dest.Queue) }
+                CastStage.READY -> go(if (cmd.result?.detail?.shown == "search") Routes.STATUS else Routes.READY)
+                CastStage.PLAYING -> { nav.popBackStack(Dest.Home.route, false); startRemoteIfAllowed(host, ui.settings.mediaControls) }
+                // The TV has it and is not done, or it went wrong: the status screen follows it.
+                else -> go(Routes.STATUS)
             }
         }
     }
@@ -193,13 +197,13 @@ fun CouchloomNav(
     LaunchedEffect(ui.notice) { ui.notice?.let { snack.showSnackbar(it); controller.notice(null) } }
     LaunchedEffect(ui.connection) {
         if (ui.connection == Connection.IdentityChanged || ui.connection == Connection.Revoked) go(Routes.TRUST)
-        if (ui.connection == Connection.Online) {
-            val c = ui.commands.lastOrNull { it.commandId == lastSent }
-            if (c?.phase == OutgoingCommand.Phase.CONFIRMED && nav.currentDestination?.route == Routes.OFFLINE) { nav.popBackStack(); afterSend(c) }
-            if (c?.phase == OutgoingCommand.Phase.NOT_RECEIVED && nav.currentDestination?.route == Routes.OFFLINE) {
-                controller.resendAfterReview(c.commandId); nav.popBackStack()
-            }
-        }
+    }
+    val sent = ui.command(lastSent)
+    // The TV can answer for a lost cast with or without a reconnect in between.
+    LaunchedEffect(ui.connection, sent?.phase) {
+        if (sent == null || ui.connection != Connection.Online || nav.currentDestination?.route != Routes.OFFLINE) return@LaunchedEffect
+        if (sent.phase == OutgoingCommand.Phase.CONFIRMED) { nav.popBackStack(); afterSend(sent) }
+        if (sent.phase == OutgoingCommand.Phase.NOT_RECEIVED) { controller.resendAfterReview(sent.commandId); nav.popBackStack() }
     }
     LaunchedEffect(np?.status, ui.settings.mediaControls) { if (np != null) startRemoteIfAllowed(host, ui.settings.mediaControls) }
     LaunchedEffect(ui.tvs) { if (ui.tvs.isNotEmpty() && nav.currentDestination?.route == Routes.WELCOME) nav.navigate(Dest.Home.route) { popUpTo(0) } }
@@ -327,7 +331,7 @@ fun CouchloomNav(
                     onNearby = { controller.setSetting("nearby_discovery", it) }, onSetup = { go(Routes.HELP) }, onSystemSettings = host::openAppSettings,
                     onDest = ::tab, updateSummary = update?.let { UpdateText.summary(it, now, ZoneId.systemDefault()) }, onUpdates = { go(Routes.UPDATES) },
                     quickShare = ui.settings.quickShare,
-                    shareTvSummary = if (ui.tvs.size > 1) ui.tvs.firstOrNull { it.tvId == ui.settings.shareTvId }?.name ?: "Ask each time" else null,
+                    shareTvSummary = shareTvSummary(ui.tvs, ui.settings.shareTvId),
                     onQuickShare = controller::setQuickShareOn, onShareTv = { go(Routes.SHARE_TV) })
             }
             composable(Routes.UPDATES) {
@@ -357,7 +361,8 @@ fun CouchloomNav(
                         ui.snapshot?.you?.permissions?.interrupt ?: "ask", p.loading,
                         problem?.message ?: p.error?.takeIf { it != "offline" }, p.error == "offline", p.sending,
                         ambiguous = if (p.resolve?.ambiguous == true && !p.choiceMade) p.resolve.candidates.size else 0,
-                        choices = if (problem != null) p.resolve?.candidates.orEmpty() else emptyList()),
+                        choices = if (problem != null) p.resolve?.candidates.orEmpty() else emptyList(),
+                        playerProblem = c?.players?.firstOrNull { it.id == p.player }?.problem),
                     onChoose = controller::chooseCandidate,
                     onClose = { controller.closePreview(); nav.popBackStack() }, onTv = { go(Routes.CHOOSE_TV) }, onPlayer = { go(Routes.OVERRIDE) },
                     onStartTime = controller::setStartTimeOn, onAction = { a -> controller.send(a) { afterSend(it) } },
@@ -400,12 +405,17 @@ fun CouchloomNav(
                     onRetry = controller::retryConnection, onChooseTv = { go(Routes.CHOOSE_TV) }, onClose = { nav.popBackStack() })
             }
             composable(Routes.STATUS) {
-                val c = ui.commands.lastOrNull { it.commandId == lastSent }
+                val c = sent
                 if (c == null) { PopIfOnTop(nav, it); return@composable }
-                val st = c.result?.status ?: Status.OPENING
-                CommandStatusScreen(c.title, c.artwork, c.tvName, st, c.result?.detail?.message, onDone = { nav.popBackStack(Dest.Home.route, false) },
-                    onQueueInstead = if (st == Status.AWAITING) ({ controller.requestToQueue(c.commandId) }) else null,
-                    onCancel = if (st == Status.AWAITING) ({ controller.cancelRequest(c.commandId) }) else null)
+                val entry = it
+                val stage = CastProgress.stage(c)
+                // Once the TV has it open, the screen for that state takes over.
+                LaunchedEffect(stage) {
+                    val arrived = stage == CastStage.PLAYING || (stage == CastStage.READY && c.result?.detail?.shown != "search")
+                    if (arrived && nav.currentBackStackEntry?.id == entry.id) { nav.popBackStack(); afterSend(c) }
+                }
+                CommandStatusScreen(c, onDone = { nav.popBackStack(Dest.Home.route, false) }, onQueueInstead = { controller.requestToQueue(c.commandId) },
+                    onCancel = { controller.cancelRequest(c.commandId) }, onShow = { controller.showOnTv(c.commandId) })
             }
             composable(Routes.READY) {
                 val media = np?.takeIf { it.status == Status.READY }?.media ?: ui.commands.lastOrNull { it.commandId == lastSent }?.let {
@@ -548,6 +558,16 @@ fun CouchloomNav(
             text = { OutlinedTextField(text, { text = it.take(512) }, singleLine = true, colors = fieldColors()) },
             confirmButton = { TextButton({ textEntry = false; controller.remoteText(text) }) { Text("Send") } },
             dismissButton = { TextButton({ textEntry = false }) { Text("Cancel") } })
+    }
+}
+
+/** The default TV for sharing in words, or null when there is nothing to choose: one TV, and no other one set. */
+private fun shareTvSummary(tvs: List<PairedTv>, shareTvId: String?): String? {
+    val tv = tvs.firstOrNull { it.tvId == shareTvId }
+    return when {
+        shareTvId != null && tv == null -> "The TV you chose is no longer paired"
+        tvs.size > 1 -> tv?.name ?: "Ask each time"
+        else -> null
     }
 }
 

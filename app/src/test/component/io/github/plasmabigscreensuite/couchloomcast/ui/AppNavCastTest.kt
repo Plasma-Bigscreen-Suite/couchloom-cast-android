@@ -29,7 +29,13 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PlayerOption
 import io.github.plasmabigscreensuite.couchloomcast.core.ProblemInfo
 import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.core.Detail
+import io.github.plasmabigscreensuite.couchloomcast.core.EventEnvelope
+import io.github.plasmabigscreensuite.couchloomcast.core.Partial
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
+import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
 import io.github.plasmabigscreensuite.couchloomcast.core.TransferState
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
@@ -170,13 +176,102 @@ class AppNavCastTest {
         rule.onNodeWithText("Ask on TV").performClick()
         assertEquals(Routes.STATUS, h.route)
         h.go(Routes.STATUS)
-        rule.onNodeWithText("Waiting for the TV").assertIsDisplayed()
+        rule.onNodeWithText("Waiting for approval on the TV.").assertIsDisplayed()
         rule.onNodeWithText("Add to queue instead").performClick()
         rule.onNodeWithText("Cancel request").performClick()
         assertTrue(h.api.calls.any { it.startsWith("commandToQueue") })
         assertTrue(h.api.calls.any { it.startsWith("commandCancel") })
         rule.onNodeWithContentDescription("Close").performClick()
         assertEquals(Dest.Home.route, h.route)
+    }
+
+    /** The TV's next word on the last cast. */
+    private fun tvSays(status: String, detail: Detail? = null) {
+        h.api.emit(StreamMessage.Event(EventEnvelope("event", h.ui.snapshot!!.revision + 1, "command", buildJsonObject {
+            put("command_id", h.ui.commands.last().commandId); put("status", status)
+            detail?.let { put("detail", WireJson.encodeToJsonElement(Detail.serializer(), it)) }
+        })))
+        rule.waitForIdle()
+    }
+
+    private fun sendAndOpen() {
+        h.api.onCommand = { CommandResult(it.commandId, Status.OPENING) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals("accepted is not opened", Routes.STATUS, h.route)
+        rule.onNodeWithText("Opening in VacuumTube…").assertIsDisplayed()
+    }
+
+    @Test fun anAcceptedCastIsFollowedUntilItPlays() {
+        sendAndOpen()
+        tvSays(Status.OPENING, Detail(phase = "resolving"))
+        rule.onNodeWithText("Finding it on Living Room TV…").assertIsDisplayed()
+        tvSays(Status.PLAYING)
+        assertEquals(Dest.Home.route, h.route)
+    }
+
+    @Test fun anAcceptedCastIsFollowedUntilItIsReady() {
+        sendAndOpen()
+        tvSays(Status.READY)
+        assertEquals(Routes.READY, h.route)
+    }
+
+    @Test fun anAcceptedCastThatFailsSaysWhy() {
+        sendAndOpen()
+        tvSays(Status.FAILED, Detail("player_missing", "VacuumTube is not installed"))
+        assertEquals(Routes.STATUS, h.route)
+        rule.onNodeWithText("Couldn’t open on Living Room TV").assertIsDisplayed()
+        rule.onNodeWithText("VacuumTube is not installed").assertIsDisplayed()
+    }
+
+    @Test fun aSearchOnTheTvIsNotAReadyTitle() {
+        sendAndOpen()
+        tvSays(Status.READY, Detail(shown = "search"))
+        assertEquals(Routes.STATUS, h.route)
+        rule.onNodeWithText("Searching in VacuumTube.").assertIsDisplayed()
+    }
+
+    @Test fun aSearchAnsweredAtOnceStaysOnTheStatus() {
+        h.api.onCommand = { CommandResult(it.commandId, Status.READY, detail = Detail(shown = "search")) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals(Routes.STATUS, h.route)
+    }
+
+    @Test fun aHiddenAppCanBeOpenedAgain() {
+        sendAndOpen()
+        tvSays(Status.PLAYING, Detail(partial = Partial("ui_not_opened", "It is playing, but VacuumTube could not open.", "show")))
+        assertEquals(Routes.STATUS, h.route)
+        h.api.onCommandShow = { CommandResult(it, Status.PLAYING, revision = 9_000) }
+        rule.onNodeWithText("Try opening it again").performClick()
+        rule.waitForIdle()
+        assertTrue(h.api.calls.any { it.startsWith("commandShow") })
+        assertEquals("nothing is played twice", 1, h.api.calls.count { it.startsWith("command ") })
+        assertEquals(Dest.Home.route, h.route)
+    }
+
+    @Test fun aLostCastIsSettledWithoutAReconnect() {
+        h.launch(host)
+        preview()
+        h.api.fail["command"] = { IOException("timeout") }
+        rule.onNodeWithText("Ask on TV").performClick()
+        assertEquals(Routes.OFFLINE, h.route)
+        // The link itself holds: the TV is asked after a few seconds.
+        h.advance(io.github.plasmabigscreensuite.couchloomcast.app.AppController.CONFIRM_POLL_MS + 1)
+        assertEquals(Dest.Home.route, h.route)
+        assertEquals(1, h.api.calls.count { it.startsWith("command ") })
+    }
+
+    @Test fun aPlayerThatCantBeControlledSaysSo() {
+        val c = resolved.candidates.single()
+        h.api.onResolve = { resolved.copy(candidates = listOf(c.copy(players = c.players.map { it.copy(availability = "uncontrollable") }))) }
+        h.launch(host)
+        preview()
+        rule.onNodeWithText("VacuumTube is installed but cannot be controlled.").assertExists()
+        h.go(Routes.OVERRIDE)
+        rule.onNodeWithText("VacuumTube is installed but cannot be controlled.").assertExists()
     }
 
     @Test fun aRefusedCastSaysWhy() {

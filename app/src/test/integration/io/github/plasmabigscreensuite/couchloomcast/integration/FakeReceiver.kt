@@ -92,6 +92,26 @@ class FakeReceiver : AutoCloseable {
     /** The bodies of the mirror requests, refused ones too. */
     val mirrorRequests = CopyOnWriteArrayList<JsonObject>()
 
+    /** What `/api/v1/resolve` answers with instead of a fixture. */
+    @Volatile var resolveBody: JsonElement? = null
+
+    /** While set, the TV's changes to commands are kept but not announced: the phone has to ask. */
+    @Volatile var silent = false
+
+    /** While set, the link breaks before a command is taken: the TV never has it. */
+    @Volatile var dropCommands = false
+
+    /** What the TV answers to `…/show`: the status and detail afterwards. */
+    @Volatile var showAnswer: Pair<String, JsonObject?> = "playing" to null
+
+    /** The TV moves on with a command: the app opens, plays, fails … */
+    @Synchronized fun report(id: String, status: String, detail: JsonObject? = null) {
+        val d: JsonElement = detail ?: JsonNull
+        commands[id] = JsonObject(commands.getValue(id) + mapOf("status" to JsonPrimitive(status), "detail" to d))
+        if (!silent) emit("command", buildJsonObject { put("command_id", id); put("status", status); put("detail", d) })
+        commands[id] = JsonObject(commands.getValue(id) + ("revision" to JsonPrimitive(revision)))
+    }
+
     /** A phone paired earlier, with [token]. */
     @Synchronized fun trust(token: String) { tokens += token }
 
@@ -179,8 +199,15 @@ class FakeReceiver : AutoCloseable {
         }).build()
         path == "/api/v1/state" -> ok(snapshot)
         path == "/api/v1/history" -> ok(fixture("history.json"))
-        path == "/api/v1/resolve" -> ok(fixture(resolveFixture))
+        path == "/api/v1/resolve" -> ok(resolveBody ?: fixture(resolveFixture))
         path.startsWith("/api/v1/commands/") && path.endsWith("/cancel") -> cancel(path.removeSuffix("/cancel").substringAfterLast('/'))
+        path.startsWith("/api/v1/commands/") && path.endsWith("/show") -> {
+            val id = path.removeSuffix("/show").substringAfterLast('/')
+            report(id, showAnswer.first, showAnswer.second)
+            ok(commands.getValue(id))
+        }
+        path == "/api/v1/commands" && r.method == "POST" && dropCommands -> MockResponse.Builder()
+            .onResponseStart(SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)).build()
         path == "/api/v1/commands" && r.method == "POST" -> command(body!!)
         path.startsWith("/api/v1/commands/") && r.method == "GET" ->
             commands[path.substringAfterLast('/')]?.let { ok(it) } ?: error(404, "not_found", "No such command.")

@@ -11,6 +11,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.Lifecycle
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
+import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.Permissions
 import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
@@ -84,8 +85,8 @@ class ShareActivityTest {
         assertEquals(1, commands.size)
         assertTrue(commands.single().endsWith(" play_now"))
         assertTrue("the cleaned link was resolved", app.api.calls.any { it.startsWith("resolve ") && "https://www.netflix.com/title/80000001?s=a&trg=cp&vlang=en" in it })
-        rule.onNodeWithText("Sent to Living Room TV").assertExists()
-        rule.onNodeWithText("Playing Alpine Light (2025) in Stremio TV").assertExists()
+        rule.onNodeWithText("Playing in Stremio TV.").assertExists()
+        rule.onNodeWithText("Alpine Light (2025)").assertExists()
         rule.onNodeWithText("Stremio TV · matched from a Netflix link").assertExists()
         assertNull("the full app stays closed", started())
         assertFalse(activity.isFinishing)
@@ -100,7 +101,7 @@ class ShareActivityTest {
         app.api.onCommand = { CommandResult(it.commandId, Status.AWAITING) }
         app.pair(connect = false)
         launch()
-        rule.onNodeWithText("Living Room TV is asking whether to play Alpine Light (2025)").assertExists()
+        rule.onNodeWithText("Waiting for approval on the TV.").assertExists()
         rule.onNodeWithText("Undo").performClick()
         rule.waitForIdle()
         assertTrue(app.api.called("commandCancel ${ui.commands.single().commandId}"))
@@ -140,7 +141,7 @@ class ShareActivityTest {
         idle()
         launch(share().putExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID, "room-${tv.tvId}"))
         assertEquals(1, commands.size)
-        rule.onNodeWithText("Sent to Living Room TV").assertExists()
+        rule.onNodeWithText("Playing in Stremio TV.").assertExists()
     }
 
     // ---- the app takes over ----------------------------------------------------------------------------
@@ -161,9 +162,9 @@ class ShareActivityTest {
         app.pair(connect = false)
         launch(share("https://a.example/1 and https://b.example/2"))
         val next = started()!!
-        assertEquals(Intent.ACTION_SEND, next.action)
+        assertEquals(MainActivity.ACTION_OPEN_SHARE, next.action)
         assertEquals(MainActivity::class.java.name, next.component!!.className)
-        assertEquals("https://a.example/1 and https://b.example/2", next.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(listOf("https://a.example/1", "https://b.example/2"), (ui.pendingShare as PendingShare.Links).links.map { it.url })
         assertTrue(activity.isFinishing)
         assertTrue(app.api.calls.none { it.startsWith("resolve") })
     }
@@ -174,6 +175,32 @@ class ShareActivityTest {
         assertEquals(MainActivity::class.java.name, next.component!!.className)
         assertTrue(next.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         assertTrue(activity.isFinishing)
+    }
+
+    @Test fun refusedSharesExplainWhy() {
+        fun uri(name: String) = Uri.parse("content://${TypedProvider.AUTHORITY}/$name")
+        fun send(type: String?, uri: Uri) = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
+        launch(Intent(Intent.ACTION_SEND).setType("text/plain"))
+        for ((intent, why) in listOf(
+            null to "Nothing was shared.",
+            send(null, uri("note.txt")) to "Couchloom Cast can send photos, videos, music and links.",
+            send("image/*", Uri.parse("file:///sdcard/a.jpg")) to "That app shared a file Couchloom Cast isn’t allowed to read.",
+            Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList((1..51).map { uri("$it.jpg") }))
+                to "That’s too many items at once. Share up to 50.",
+            send("video/*", uri("huge.mp4")) to "That file is too large to send.",
+        )) {
+            intent?.let { ac.newIntent(it.setClass(app, ShareActivity::class.java)); rule.waitForIdle() }
+            rule.onNodeWithText(why).assertExists()
+        }
+        assertNull(started())
+        assertNull(ui.pendingShare)
+    }
+
+    @Test fun afterAndroidEndedTheAppNothingIsSentAgain() {
+        app.pair(connect = false)
+        ac = Robolectric.buildActivity(ShareActivity::class.java, share().setClass(app, ShareActivity::class.java)).create(android.os.Bundle())
+        assertTrue(activity.isFinishing)
+        assertTrue(commands.isEmpty())
     }
 
     @Test fun aShareWithoutALinkIsExplainedHere() {
@@ -200,7 +227,7 @@ class ShareActivityTest {
         rule.onNodeWithText("Nothing to send").assertExists()
         app.pair(connect = false)
         ac.newIntent(share().setClass(app, ShareActivity::class.java)); rule.waitForIdle()
-        rule.onNodeWithText("Sent to Living Room TV").assertExists()
+        rule.onNodeWithText("Playing in Stremio TV.").assertExists()
         assertEquals(share().getStringExtra(Intent.EXTRA_TEXT), activity.intent.getStringExtra(Intent.EXTRA_TEXT))
     }
 

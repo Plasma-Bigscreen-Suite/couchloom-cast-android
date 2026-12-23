@@ -80,6 +80,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.plasmabigscreensuite.couchloomcast.core.ActionLabels
 import io.github.plasmabigscreensuite.couchloomcast.core.Candidate
+import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
+import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
 import io.github.plasmabigscreensuite.couchloomcast.core.NowPlaying
@@ -297,6 +300,8 @@ data class PreviewModel(
     val ambiguous: Int = 0,
     /** The TV's choices that came with its [problem]: the person picks one (P26). */
     val choices: List<Candidate> = emptyList(),
+    /** Why the chosen player can't open it now, as the TV reports. */
+    val playerProblem: String? = null,
 )
 
 /** P08 Media preview. Labels follow the sender's real permission. */
@@ -392,6 +397,7 @@ fun PreviewScreen(
                 }
             }
         }
+        m.playerProblem?.let { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.WarningAmber, tint = Cc.Warning) }
         c.notes.forEach { Spacer(Modifier.height(10.dp)); InfoNote(it, Icons.Outlined.Info) }
     }
 }
@@ -485,7 +491,7 @@ fun PlayerOverrideScreen(
                 Panel(highlight = isSel) {
                     PanelRow(
                         p.name,
-                        p.note ?: when {
+                        p.note ?: p.problem ?: when {
                             p.default -> "Current default"
                             !p.verified -> "Opens the page; playback isn’t confirmed"
                             else -> "Plays on the TV"
@@ -594,30 +600,35 @@ fun ReadyInAppScreen(
     }
 }
 
-/** After sending: the real status from the TV, distinct per status. */
+/** After sending: how far the TV has got, from its own reports ([CastProgress]). */
 @Composable
-fun CommandStatusScreen(title: String, artwork: String?, tvName: String, status: String, detail: String?, onDone: () -> Unit, onQueueInstead: (() -> Unit)?, onCancel: (() -> Unit)?) {
-    ScreenScaffold(header = { TitleBar("Sent to $tvName", NavIcon.Close, onDone) }, footer = {
-        if (onQueueInstead != null) PrimaryButton("Add to queue instead", onQueueInstead, icon = Icons.AutoMirrored.Outlined.PlaylistAdd)
-        if (onCancel != null) SecondaryButton("Cancel request", onCancel)
-        if (onQueueInstead == null && onCancel == null) PrimaryButton("Done", onDone)
+fun CommandStatusScreen(cmd: OutgoingCommand, onDone: () -> Unit = {}, onQueueInstead: () -> Unit = {}, onCancel: () -> Unit = {}, onShow: () -> Unit = {}) {
+    val stage = CastProgress.stage(cmd)
+    ScreenScaffold(header = { TitleBar("Cast to ${cmd.tvName}", NavIcon.Close, onDone) }, footer = {
+        if (stage == CastStage.AWAITING) {
+            PrimaryButton("Add to queue instead", onQueueInstead, icon = Icons.AutoMirrored.Outlined.PlaylistAdd)
+            SecondaryButton("Cancel request", onCancel)
+        } else {
+            if (CastProgress.canShow(cmd)) SecondaryButton("Try opening it again", onShow, icon = Icons.Outlined.Refresh)
+            PrimaryButton("Done", onDone)
+        }
     }) {
         Spacer(Modifier.height(16.dp))
-        MediaRow(title, tvName, artwork)
+        MediaRow(cmd.title, cmd.tvName, cmd.artwork)
         Spacer(Modifier.height(16.dp))
         Panel {
             Column(Modifier.padding(18.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                Text(statusLabel(status), style = MaterialTheme.typography.titleMedium,
-                    color = if (status in Status.terminal && status != Status.ENDED) Cc.Warning else Cc.Mint)
-                Spacer(Modifier.height(6.dp))
-                Text(detail ?: when (status) {
-                    Status.AWAITING -> "Someone at the TV can play this now, queue it or decline."
-                    Status.QUEUED -> "It will play when its turn comes."
-                    Status.OPENING -> "The TV is opening it."
-                    else -> ""
-                }, style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+                Text(CastProgress.headline(cmd), style = MaterialTheme.typography.titleMedium, color = if (stage.pending || stage.success) Cc.Mint else Cc.Warning)
+                val note = CastProgress.note(cmd) ?: when (stage) {
+                    CastStage.AWAITING -> "Someone at the TV can play this now, queue it or decline."
+                    CastStage.QUEUED -> "It will play when its turn comes."
+                    else -> null
+                }
+                if (note != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(note, style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary)
+                }
             }
         }
     }
 }
-

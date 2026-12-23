@@ -29,8 +29,14 @@ class QuickShareTest {
         assertEquals(Target.Tv("bedroom"), target(listOf(living, bedroom), default = "bedroom"))
         // The TV picked in the share sheet wins over the default.
         assertEquals(Target.Tv("living"), target(listOf(living, bedroom), default = "bedroom", shortcut = "living"))
-        // A direct-share target for a TV that is gone falls back to the usual rule.
-        assertEquals(Target.Tv("bedroom"), target(listOf(living, bedroom), default = "bedroom", shortcut = "gone"))
+    }
+
+    @Test fun aNamedTvIsNeverReplacedByAnother() {
+        // Gone or in need of pairing, picked in the share sheet or set as the default: the person chooses again.
+        assertEquals(Target.Review(Reason.CHOOSE_TV), target(listOf(living, bedroom), default = "bedroom", shortcut = "gone"))
+        assertEquals(Target.Review(Reason.CHOOSE_TV), target(listOf(living), shortcut = "gone"))
+        assertEquals(Target.Review(Reason.CHOOSE_TV), target(listOf(living), default = "gone"))
+        assertEquals(Target.Review(Reason.TV_UNUSABLE), target(listOf(living, removed), default = "removed"))
     }
 
     @Test fun nothingIsSentWhenThereIsAChoiceBeforeResolving() {
@@ -54,7 +60,6 @@ class QuickShareTest {
     @Test fun everyOtherChoiceGoesToThePreview() {
         val one = resolved("resolve-matched.json")
         val c = one.candidates.single()
-        assertEquals(Decision.Review(Reason.NOTHING_FOUND), QuickShare.decide(one.copy(candidates = emptyList()), device))
         assertEquals(Decision.Review(Reason.CHOICES), QuickShare.decide(one.copy(candidates = listOf(c, c)), device))
         assertEquals(Decision.Review(Reason.NO_PLAYER), QuickShare.decide(one.copy(candidates = listOf(c.copy(players = c.players.map { it.copy(default = false) }))), device))
         assertEquals(Decision.Review(Reason.GUEST), QuickShare.decide(one, You(role = "guest", permissions = Permissions(interrupt = "play_now"))))
@@ -71,23 +76,32 @@ class QuickShareTest {
         assertEquals("Alpine Light", QuickShareText.title(Media("music_track", title = "Alpine Light", subtitle = "2025 · Single")))
     }
 
-    @Test fun theLineFollowsTheTvsStatus() {
-        fun line(status: String?, action: String = "play_now", detail: String? = null) =
-            QuickShareText.line(status, action, "Alpine Light (2025)", "Stremio TV", "Living Room TV", detail)
-        assertEquals("Opening Alpine Light (2025) in Stremio TV", line(null))
-        assertEquals("Asking Living Room TV to play Alpine Light (2025)", line(null, "ask"))
-        assertEquals("Living Room TV is asking whether to play Alpine Light (2025)", line(Status.AWAITING))
-        assertEquals("Opening Alpine Light (2025) in Stremio TV", line(Status.OPENING))
-        assertEquals("Alpine Light (2025) is ready in Stremio TV", line(Status.READY))
-        assertEquals("Playing Alpine Light (2025) in Stremio TV", line(Status.PLAYING))
-        assertEquals("Alpine Light (2025) is paused in Stremio TV", line(Status.PAUSED))
-        assertEquals("Added Alpine Light (2025) to the queue on Living Room TV", line(Status.QUEUED))
-        assertEquals("Living Room TV declined Alpine Light (2025)", line(Status.DECLINED))
-        assertEquals("Nobody answered on Living Room TV in time", line(Status.EXPIRED))
-        assertEquals("Canceled. Nothing plays from this share.", line(Status.CANCELED))
-        assertEquals("Alpine Light (2025) has ended", line(Status.ENDED))
-        assertEquals("Stremio TV couldn’t open Alpine Light (2025)", line(Status.FAILED))
-        assertEquals("Not available in your region", line(Status.FAILED, detail = "Not available in your region"))
-        assertEquals("rewinding", line("rewinding"))
+    @Test fun aTvThatCantOpenItSaysWhyAtOnce() {
+        val one = resolved("resolve-matched.json")
+        assertEquals(Decision.Blocked("This TV can’t open that link."), QuickShare.decide(one.copy(candidates = emptyList()), device))
+        assertEquals(Decision.Blocked("Music Assistant is not connected."),
+            QuickShare.decide(ResolveResponse("", problem = ProblemInfo("provider_unavailable", "Music Assistant is not connected.")), device))
+        assertEquals(Decision.Blocked("This TV can’t open that link."), QuickShare.decide(ResolveResponse("", problem = ProblemInfo("no_match")), device))
+    }
+
+    @Test fun aPlayerThatCantBeUsedIsNoSilentDefault() {
+        val one = resolved("resolve-matched.json")
+        val c = one.candidates.single()
+        fun decide(vararg players: PlayerOption) = QuickShare.decide(one.copy(candidates = listOf(c.copy(players = players.toList()))), device)
+        val stremio = PlayerOption("stremio", "Stremio TV", availability = "uncontrollable")
+        assertEquals(Decision.Blocked("Stremio TV is installed but cannot be controlled."), decide(stremio))
+        assertEquals("even if the TV called it the default", Decision.Blocked("Stremio TV is installed but cannot be controlled."), decide(stremio.copy(default = true)))
+        assertEquals(Decision.Blocked("Stremio TV is installed but cannot be controlled."), decide(PlayerOption("kodi", "Kodi", availability = "missing"), stremio))
+        assertEquals(Decision.Blocked("Kodi isn’t installed on this TV."), decide(PlayerOption("kodi", "Kodi", availability = "missing")))
+        // Another one can: that is a choice.
+        assertEquals(Decision.Review(Reason.NO_PLAYER), decide(stremio, PlayerOption("browser", "Web browser", availability = "ready")))
+        assertEquals(Decision.Review(Reason.NO_PLAYER), decide())
+        assertEquals(Decision.Send("play_now", "stremio"), decide(stremio.copy(availability = "launchable", default = true)))
+    }
+
+    @Test fun aMusicSearchIsSentLikeAnyItem() {
+        val one = resolved("resolve-matched.json")
+        val search = one.candidates.single().copy(media = Media("music_search", title = "Get Lucky"), players = listOf(PlayerOption("couchside", "Couchside", default = true)))
+        assertEquals(Decision.Send("play_now", "couchside"), QuickShare.decide(one.copy(candidates = listOf(search)), device))
     }
 }

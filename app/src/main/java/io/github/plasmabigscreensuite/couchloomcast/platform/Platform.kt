@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.platform
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -18,27 +19,44 @@ import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 
 /** Turns an ACTION_SEND / ACTION_SEND_MULTIPLE intent into a platform-free [ShareInput]. */
 object ShareIntents {
-    fun read(intent: Intent): ShareInput? {
+    /**
+     * Collects everything an app may have put its link or files in. [source] is the package of the sharing
+     * app, when known. No stream is opened here.
+     */
+    fun read(intent: Intent, source: String? = null): ShareInput? {
         val action = intent.action ?: return null
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
-        val uris = LinkedHashSet<Uri>()
-        if (action == Intent.ACTION_SEND) {
-            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
-        } else {
-            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
-        }
-        // ClipData carries the same streams with their temporary read grants.
-        intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris += it } }
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        val streams = LinkedHashSet<Uri>()
+        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { streams += it }
+        IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { streams += it }
+        val clip = intent.clipData?.let { c -> (0 until c.itemCount).map(c::getItemAt) }.orEmpty()
+        val clipUris = clip.mapNotNull { it.uri }
+        // An address can come as a URI too; it is a link, not a file.
+        val (links, files) = (streams + clipUris).partition { it.scheme == "http" || it.scheme == "https" }
+        val texts = listOfNotNull(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)) + intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT).orEmpty() +
+            clip.mapNotNull { it.text } + links
+        // ClipData carries the streams again with their read grants. A text share that has pictures only there
+        // is Android's rich preview (Sharesheet, "add rich content previews"): they decorate the text.
+        val previewOnly = streams.isEmpty() && intent.type?.startsWith("text/") == true
+        val items = files.map { SharedItem(it.toString(), null, null, null) }
         return ShareInput(
             action = action,
             mimeType = intent.type,
-            text = text,
-            subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
-            items = uris.map { SharedItem(it.toString(), null, null, null) },
+            text = texts.map { it.toString() }.distinct().joinToString("\n").ifEmpty { null },
+            subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
+            items = if (previewOnly) emptyList() else items,
             title = intent.getCharSequenceExtra(Intent.EXTRA_TITLE)?.toString(),
+            html = intent.getStringExtra(Intent.EXTRA_HTML_TEXT) ?: clip.firstNotNullOfOrNull { it.htmlText },
+            previews = if (previewOnly) items else emptyList(),
+            source = source,
         )
+    }
+
+    /** [files] for the app's transfer flow: the read grants that came with the share travel in the ClipData. */
+    fun forward(files: List<SharedItem>): Intent = Intent().apply {
+        val uris = files.map { it.uri.toUri() }
+        clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     /** Fills in each stream's type, name and size from its provider, so intake can refuse what can't be sent. */

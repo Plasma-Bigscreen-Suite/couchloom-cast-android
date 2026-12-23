@@ -20,6 +20,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertCountEquals
+import io.github.plasmabigscreensuite.couchloomcast.core.Partial
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.Detail
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Candidate
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.Media
@@ -385,14 +390,16 @@ class CastScreensTest {
         rule.onNodeWithText("Episode details").assertIsDisplayed()
     }
 
+    private fun sent(status: String, detail: Detail? = null) = OutgoingCommand(CommandBody("c-1", "tv-1", "pv", action = "play_now", player = "stremio"),
+        "Living Room TV", "Alpine Light", "fixture:alpine-light.jpg", OutgoingCommand.Phase.CONFIRMED, CommandResult("c-1", status, detail = detail), mapOf("stremio" to "Stremio TV"))
+
     @Test fun commandStatusWhileAwaitingOffersQueueAndCancel() {
         val taps = mutableListOf<String>()
         rule.show {
-            CommandStatusScreen("Alpine Light", null, "Living Room TV", Status.AWAITING, null, onDone = { taps += "done" },
-                onQueueInstead = { taps += "queue" }, onCancel = { taps += "cancel" })
+            CommandStatusScreen(sent(Status.AWAITING), onDone = { taps += "done" }, onQueueInstead = { taps += "queue" }, onCancel = { taps += "cancel" })
         }
-        rule.onNodeWithText("Sent to Living Room TV").assert(isHeading())
-        rule.onNodeWithText("Waiting for the TV").assertIsDisplayed()
+        rule.onNodeWithText("Cast to Living Room TV").assert(isHeading())
+        rule.onNodeWithText("Waiting for approval on the TV.").assertIsDisplayed()
         rule.onNodeWithText("Someone at the TV can play this now, queue it or decline.").assertIsDisplayed()
         rule.onNodeWithText("Add to queue instead").performClick()
         rule.onNodeWithText("Cancel request").performClick()
@@ -401,30 +408,42 @@ class CastScreensTest {
         assertEquals(listOf("queue", "cancel", "done"), taps)
     }
 
-    @Test fun commandStatusLabelsEveryStatus() {
-        var status by mutableStateOf(Status.QUEUED)
-        var detail by mutableStateOf<String?>(null)
-        var done = 0
-        rule.show { CommandStatusScreen("Alpine Light", "fixture:alpine-light.jpg", "Living Room TV", status, detail, onDone = { done++ }, null, null) }
+    @Test fun commandStatusFollowsTheCast() {
+        var cmd by mutableStateOf(sent(Status.QUEUED))
+        val taps = mutableListOf<String>()
+        rule.show { CommandStatusScreen(cmd, onDone = { taps += "done" }, onShow = { taps += "show" }) }
         rule.onNodeWithText("It will play when its turn comes.").assertIsDisplayed()
         rule.onNodeWithText("Done").performClick()
-        assertEquals(1, done)
-        status = Status.OPENING
-        rule.onNodeWithText("The TV is opening it.").assertIsDisplayed()
+        cmd = sent(Status.OPENING)
+        rule.onNodeWithText("Opening in Stremio TV…").assertIsDisplayed()
+        rule.onNodeWithText("It will play when its turn comes.").assertDoesNotExist()
+        cmd = sent(Status.FAILED, Detail("player_missing", "Stremio TV is not installed"))
+        rule.onNodeWithText("Couldn’t open on Living Room TV").assertIsDisplayed()
+        rule.onNodeWithText("Stremio TV is not installed").assertIsDisplayed()
+        rule.onNodeWithText("Try opening it again").assertDoesNotExist()
+        cmd = sent(Status.PLAYING, Detail(partial = Partial("ui_not_opened", "Music is playing, but Couchside could not open.", "show")))
+        rule.onNodeWithText("Music is playing, but Couchside could not open.").assertIsDisplayed()
+        rule.onNodeWithText("Try opening it again").performClick()
+        assertEquals(listOf("done", "show"), taps)
+    }
+
+    @Test fun aCastWithoutActionsIsInert() {
+        var cmd by mutableStateOf(sent(Status.AWAITING))
+        rule.show { CommandStatusScreen(cmd) }
+        rule.onNodeWithText("Add to queue instead").performClick()
+        rule.onNodeWithText("Cancel request").performClick()
+        cmd = sent(Status.PLAYING, Detail(partial = Partial("x", "No screen", "show")))
+        rule.onNodeWithText("Try opening it again").performClick()
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("No screen").assertIsDisplayed()
+    }
+
+    @Test fun statusLabels() {
         val expected = mapOf(
             Status.PLAYING to "Now playing", Status.PAUSED to "Paused", Status.READY to "Ready", Status.OPENING to "Opening…",
             Status.QUEUED to "Queued", Status.AWAITING to "Waiting for the TV", Status.ENDED to "Ended", Status.DECLINED to "Declined on the TV",
             Status.EXPIRED to "Expired", Status.CANCELED to "Canceled", Status.FAILED to "Couldn’t play", "mystery" to "mystery",
         )
-        detail = "From the TV"
-        expected.forEach { (s, label) ->
-            status = s
-            rule.onNodeWithText(label).assertIsDisplayed()
-            rule.onNodeWithText("From the TV").assertIsDisplayed()
-            assertEquals(label, statusLabel(s))
-        }
-        detail = null
-        status = Status.FAILED
-        rule.onAllNodesWithText("Couldn’t play").assertCountEquals(1)
+        expected.forEach { (s, label) -> assertEquals(label, statusLabel(s)) }
     }
 }

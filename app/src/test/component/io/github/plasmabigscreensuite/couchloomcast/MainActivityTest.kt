@@ -21,6 +21,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.Lifecycle
 import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.LinkValidator
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.media.RemoteSessionService
@@ -88,8 +89,6 @@ class MainActivityTest {
     private fun heading(text: String) = rule.onNode(hasText(text) and isHeading())
 
     private fun uri(name: String) = Uri.parse("content://${TypedProvider.AUTHORITY}/$name")
-
-    private fun share(text: String? = null) = Intent(Intent.ACTION_SEND).setType("text/plain").apply { text?.let { putExtra(Intent.EXTRA_TEXT, it) } }
 
     /** Answers the permission prompt the Activity opened last, as the system's permission screen does. */
     private fun answerPermission(granted: Boolean) {
@@ -169,34 +168,26 @@ class MainActivityTest {
 
     // ---- shares -----------------------------------------------------------------------------------
 
+    /** What the share sheet leaves for the app. */
+    private fun waiting(vararg urls: String) = app.controller.setPendingShare(PendingShare.Links(urls.map { LinkValidator.validate(it)!! }))
+
     @Test fun aSharedLinkOpensThePreview() {
         app.pair()
-        launch(share("Look https://www.youtube.com/watch?v=ALPINELIGHT"))
-        val links = ui.pendingShare as PendingShare.Links
-        assertEquals("https://www.youtube.com/watch?v=ALPINELIGHT", links.chosen.url)
+        waiting("https://www.youtube.com/watch?v=ALPINELIGHT")
+        launch(Intent(MainActivity.ACTION_OPEN_SHARE))
         heading("Preview").assertExists()
     }
 
     @Test fun aShareWhileRunningIsHandledOnce() {
         app.pair()
         launch()
-        deliver(share("https://example.com/a and https://example.com/b"))
+        waiting("https://example.com/a", "https://example.com/b")
+        deliver(Intent(MainActivity.ACTION_OPEN_SHARE))
         heading("Choose a link").assertExists()
-        assertEquals(2, (ui.pendingShare as PendingShare.Links).links.size)
         app.controller.setPendingShare(null)
         ac.recreate(); rule.waitForIdle()
         // Recreating with the saved state does not take the share again.
         assertNull(ui.pendingShare)
-    }
-
-    @Test fun aSharingShortcutPreselectsItsTv() {
-        val tv = app.pair(connect = false)
-        launch()
-        deliver(share("https://example.com/w").putExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID, "room-unknown"))
-        assertNull(ui.activeTvId)
-        deliver(share("https://example.com/v").putExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID, "room-${tv.tvId}"))
-        assertEquals(tv.tvId, ui.activeTvId)
-        heading("Preview").assertExists()
     }
 
     @Test fun theQuickShareSheetHandsOverItsPreview() {
@@ -215,28 +206,18 @@ class MainActivityTest {
     @Test fun sharedFilesGoToTheSourcePicker() {
         app.pair(connect = false)
         launch()
-        deliver(Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, uri("clip.mp4")))
-        assertEquals(PendingShare.Files(listOf(SharedItem(uri("clip.mp4").toString(), "video/mp4", "clip.mp4", 1000))), ui.pendingShare)
+        app.controller.setPendingShare(PendingShare.Files(listOf(SharedItem(uri("clip.mp4").toString(), "video/mp4", "clip.mp4", 1000))))
+        deliver(Intent(MainActivity.ACTION_OPEN_SHARE))
         heading("Photos and files").assertExists()
     }
 
-    @Test fun refusedSharesExplainWhy() {
+    @Test fun sharesFromOtherAppsAreNotTakenHere() {
+        // Only the share sheet classifies them; an explicit intent past it changes nothing.
         launch()
-        deliver(share("no link here"))
-        deliver(share())
-        deliver(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uri("note.txt")))
-        deliver(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///sdcard/a.jpg")))
-        deliver(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList((1..51).map { uri("$it.jpg") })))
-        deliver(Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, uri("huge.mp4")))
-        assertEquals(listOf(
-            "There’s no web link in what you shared.",
-            "Nothing was shared.",
-            "Couchloom Cast can send photos, videos, music and links.",
-            "That app shared a file Couchloom Cast isn’t allowed to read.",
-            "That’s too many items at once. Share up to 50.",
-            "That file is too large to send.",
-        ), notices)
+        deliver(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.com/a"))
+        assertNull(ui.pendingShare)
+        // Nor does the hand-over without a share.
+        deliver(Intent(MainActivity.ACTION_OPEN_SHARE))
         assertNull(ui.pendingShare)
     }
 

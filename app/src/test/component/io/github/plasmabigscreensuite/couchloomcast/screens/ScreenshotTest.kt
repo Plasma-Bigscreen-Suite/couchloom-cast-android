@@ -12,6 +12,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.plasmabigscreensuite.couchloomcast.core.Status
+import io.github.plasmabigscreensuite.couchloomcast.core.MediaApp
+import io.github.plasmabigscreensuite.couchloomcast.core.Partial
+import io.github.plasmabigscreensuite.couchloomcast.core.Detail
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
+import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
+import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
+import io.github.plasmabigscreensuite.couchloomcast.core.LinkValidator
+import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
+import io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi
 import io.github.plasmabigscreensuite.couchloomcast.core.Candidate
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryGroups
@@ -232,18 +243,31 @@ class ScreenshotTest {
         io.github.plasmabigscreensuite.couchloomcast.core.WireJson.decodeFromJsonElement(
             io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse.serializer(), Fixtures.response(name))
 
-    @Test fun p25QuickShare() {
-        val c = resolved("resolve-matched.json").candidates.single()
-        val q = io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi(
-            io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi.Phase.SENT, "https://www.netflix.com/title/80000001", "tv-living", "Living Room TV",
-            commandId = "c-1", action = "play_now", media = c.media.copy(artwork = "fixture:alpine-light.jpg"), playerName = "Stremio TV")
-        shot("P25-quick-share") {
-            // Drawn over the app the link came from; here over the empty canvas.
-            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc.Canvas)) {
-                QuickShareSheet(quickShareModel(q, null))
-            }
+    private val quickMedia = resolved("resolve-matched.json").candidates.single().media.copy(artwork = "fixture:alpine-light.jpg")
+    private val quick = QuickShareUi(QuickShareUi.Phase.SENT, PendingShare.Links(listOf(LinkValidator.validate("https://www.netflix.com/title/80000001")!!)),
+        tvId = "tv-living", tvName = "Living Room TV", commandId = "c-1", media = quickMedia)
+    private val quickPicture = PendingShare.Files(listOf(SharedItem("content://com.imdb.mobile/a.png", "image/png", "a.png", 12_000)))
+
+    private fun quickCast(status: String, detail: Detail? = null) = OutgoingCommand(CommandBody("c-1", "tv-living", "pv", action = "play_now", player = "stremio"),
+        "Living Room TV", "Alpine Light", phase = OutgoingCommand.Phase.CONFIRMED, result = CommandResult("c-1", status, detail = detail), players = mapOf("stremio" to "Stremio TV"))
+
+    private fun sheet(name: String, q: QuickShareUi, cmd: OutgoingCommand? = null) = shot(name) {
+        // Drawn over the app the link came from; here over the empty canvas.
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc.Canvas)) {
+            QuickShareSheet(quickShareModel(q, cmd))
         }
     }
+
+    // The states with a spinner (connecting, opening …) have no image: its endless animation never lets the capture settle.
+    @Test fun p25QuickShare() = sheet("P25-quick-share", quick, quickCast(Status.READY))
+    @Test fun p25Failed() = sheet("P25-quick-share-failed", quick, quickCast(Status.FAILED, Detail("player_missing", "Stremio TV is not installed on this TV.")))
+    @Test fun p25Offline() = sheet("P25-quick-share-offline", quick.copy(phase = QuickShareUi.Phase.OFFLINE, commandId = null))
+    @Test fun p25Partial() = sheet("P25-quick-share-partial",
+        quick.copy(media = Media("track", title = "Violet Hour", subtitle = "June Vale", source = "Couchside · Spotify link", artwork = "fixture:violet-hour.jpg")),
+        quickCast(Status.PLAYING, Detail(player = "couchside", partial = Partial("ui_not_opened", "Music is playing, but Couchside could not open.", "show"))))
+    @Test fun p25Unconfirmed() = sheet("P25-quick-share-unconfirmed", quick, quickCast(Status.OPENING).copy(unconfirmed = true))
+    @Test fun p25Choice() = sheet("P25-quick-share-choice", quick.copy(phase = QuickShareUi.Phase.CHOOSE, tvName = null, media = null, commandId = null, files = quickPicture))
+    @Test fun p25PictureOnly() = sheet("P25-quick-share-picture-only", QuickShareUi(QuickShareUi.Phase.PICTURE_ONLY, files = quickPicture, app = MediaApp.IMDB))
 
     @Test fun p26PreviewChoices() {
         val r = resolved("resolve-choices.json")

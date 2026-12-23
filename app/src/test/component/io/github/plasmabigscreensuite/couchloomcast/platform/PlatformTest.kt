@@ -71,6 +71,51 @@ class PlatformTest {
         assertTrue(input.items.isEmpty())
     }
 
+    @Test fun everyTextOfTheClipIsReadOnce() {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Alpine Light")
+        i.clipData = ClipData.newPlainText("", "Alpine Light").apply { addItem(ClipData.Item("https://example.com/watch")) }
+        assertEquals("Alpine Light\nhttps://example.com/watch", ShareIntents.read(i)!!.text)
+        // Some apps hand over a list.
+        val list = Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain").putCharSequenceArrayListExtra(Intent.EXTRA_TEXT, arrayListOf("one", "two"))
+        assertEquals("one\ntwo", ShareIntents.read(list)!!.text)
+    }
+
+    @Test fun styledTextIsReadToo() {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, android.text.SpannableString("https://example.com/s"))
+        assertEquals("https://example.com/s", ShareIntents.read(i)!!.subject)
+    }
+
+    @Test fun webAddressesAmongTheStreamsAreLinks() {
+        val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri("logo.png"))
+        i.clipData = ClipData.newRawUri("", Uri.parse("https://example.com/watch"))
+        val input = ShareIntents.read(i)!!
+        assertEquals("https://example.com/watch", input.text)
+        assertEquals(listOf(uri("logo.png").toString()), input.items.map { it.uri })
+    }
+
+    @Test fun htmlComesFromTheExtraOrTheClip() {
+        val clip = ClipData.newHtmlText("", "Alpine Light", "<a href=\"https://example.com/c\">x</a>")
+        val i = Intent(Intent.ACTION_SEND).setType("text/html").apply { clipData = clip }
+        assertEquals("<a href=\"https://example.com/c\">x</a>", ShareIntents.read(i)!!.html)
+        assertEquals("<b>e</b>", ShareIntents.read(i.putExtra(Intent.EXTRA_HTML_TEXT, "<b>e</b>"))!!.html)
+    }
+
+    @Test fun aTextSharesClipPictureIsItsPreview() {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.com/a")
+        i.clipData = ClipData.newRawUri("", uri("thumb.png"))
+        val input = ShareIntents.read(i, "org.example.news")!!
+        assertTrue(input.items.isEmpty())
+        assertEquals(listOf(uri("thumb.png").toString()), input.previews.map { it.uri })
+        assertEquals("org.example.news", input.source)
+    }
+
+    @Test fun forwardingKeepsTheReadGrant() {
+        val i = ShareIntents.forward(listOf("a.jpg", "b.mp4").map { SharedItem(uri(it).toString(), null, null, null) })
+        assertTrue(i.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals("only to read", 0, i.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        assertEquals(listOf(uri("a.jpg"), uri("b.mp4")), (0 until i.clipData!!.itemCount).map { i.clipData!!.getItemAt(it).uri })
+    }
+
     @Test fun sendWithoutExtrasIsEmpty() {
         val input = ShareIntents.read(Intent(Intent.ACTION_SEND))!!
         assertNull(input.text); assertNull(input.subject); assertTrue(input.items.isEmpty())
