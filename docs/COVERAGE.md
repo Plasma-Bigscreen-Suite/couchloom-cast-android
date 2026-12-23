@@ -46,7 +46,7 @@ Only code that cannot run off a device is left out, listed in `coverageExcludes`
 | `mirror/ProjectionCapturer.kt` | 49 | MediaProjection's virtual display and libwebrtc's texture helper exist only on a device. The sizes it is given come from `MirrorSizing` and `MirrorService`, and which frames it passes on from `core/MirrorPacing` (all tested). |
 | `qr/CameraXQrCamera.kt` | 12 | CameraX needs a real camera and its HAL. The scan screen takes frames through `QrCamera`, which the tests feed with generated QR frames. |
 
-That is 173 of 6,227 executable lines (2.8%). The other 6,054 lines are covered.
+That is 173 of 6,253 executable lines (2.8%). The other 6,080 lines are covered.
 
 ## Keeping it at 100%
 
