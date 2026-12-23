@@ -42,6 +42,8 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P25 | Quick share sheet (over the app you shared from) | `QuickShareSheet` | `screens/ShareScreens.kt` | `share/payloads.json` (`netflix-title`), `resolve-matched.json` | `p25QuickShare` |
 | P26 | Media preview with choices | `PreviewScreen` (`PreviewChoices`) | `screens/CastScreens.kt` | `resolve-choices.json` | `p26PreviewChoices` |
 | P27 | Default TV for sharing | `ShareTvScreen` | `screens/ShareScreens.kt` | rows built in the test | `p27ShareTv` |
+| P28 | Mirroring quality | `MirrorQualityScreen` | `screens/MirrorScreens.kt` | none | `p28MirrorQuality` |
+| P29 | Connection details while mirroring (the panel on its own) | `MirrorDetailsPanel` | `screens/MirrorScreens.kt` | values built in the test | `p29MirrorDetails` |
 | U01 | App updates: up to date | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u01UpToDate` |
 | U02 | App updates: newer version found | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u02Available` |
 | U03 | App updates: downloading | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u03Downloading` |
@@ -50,7 +52,7 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | U06 | App updates: an update refused (other signing key) | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u06Refused` |
 | U07 | App updates: debug build | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u07DevelopmentBuild` |
 
-P25–P27 have no reference in `design/Phone/` yet, so `compare_screens.py` has nothing to put
+P25–P29 have no reference in `design/Phone/` yet, so `compare_screens.py` has nothing to put
 next to them. They reuse the shared pieces below and the P08 and P12 layouts.
 
 Shared pieces (header, title bar, room selector, panels, rows, buttons, slider, bottom bar) are in

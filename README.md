@@ -42,6 +42,21 @@ On GrapheneOS, install it like any other app. Play services are neither needed n
 
 To use the released app instead, download `couchloom-cast-X.Y.Z.apk` from the [releases](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android/releases) and open it on the phone, or `adb install` it. A debug build and a release build are signed with different keys: uninstall one before installing the other.
 
+## Mirroring
+
+**More → Mirror screen → Quality** sets what a mirror aims for, and the app remembers it:
+
+| Quality | Picture, at most | Frames a second |
+| --- | --- | --- |
+| Automatic | 1280 × 720 | 30 |
+| Low latency | 1280 × 720 | 30 |
+| Balanced | 1920 × 1080 | 30 |
+| High quality | 1920 × 1080 | 60, if the TV says it can |
+
+A portrait screen uses the same limits turned. If the phone has no hardware encoder that keeps up, it sends 720p at 30 instead; while you mirror, the Quality row says what is really used. On a slow or lossy network the app lowers the bitrate first and the picture's size second, and goes back up when the network recovers. **Connection details**, off by default, shows the numbers while you mirror. The app measures its own connection once a second to do this; nothing leaves the two devices.
+
+The phone and the TV talk to each other directly, with no STUN or TURN server. On separate networks (VLANs), the router must allow UDP between them as well as the TV's TCP port 8771. A VPN on the phone can block it too.
+
 ## Updates
 
 A release build keeps itself up to date from this repository's GitHub releases.
@@ -175,7 +190,8 @@ uv run --no-project --with pillow python tools/compare_screens.py
 The recorded screens for P01, P02, P04, P05, P08–P15, P17–P19 and P21–P23 are committed in
 `docs/screens/`, with comparison sheets against `design/Phone/` (the design references for those
 screens, copied from couchloom-cast's `design/`). P25–P27 (the quick share sheet, the preview's
-choices and the default TV for sharing) are recorded too; they have no design reference yet. CI renders the screens on every run (into
+choices and the default TV for sharing), P28 and P29 (mirroring quality and connection details) are
+recorded too; they have no design reference yet. CI renders the screens on every run (into
 `app/build/ci-screens`, kept with the run) but does not compare pixels: Robolectric's native
 graphics renders slightly differently on macOS and Linux (0.3–1.9% of each screen's pixels). `docs/SCREENS.md` maps each
 screen ID to its composable, fixture and test, and lists the remaining differences from the
