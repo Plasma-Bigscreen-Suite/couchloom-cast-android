@@ -41,6 +41,12 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | P22 | Offline recovery | `OfflineScreen` | `screens/CastScreens.kt` | `design/Artwork/alpine-light.jpg` | `p22Offline` |
 | P23 | Player override | `PlayerOverrideScreen` | `screens/CastScreens.kt` | `household.json` (now playing) | `p23PlayerOverride` |
 | P25 | Quick share sheet (over the app you shared from) | `QuickShareSheet` | `screens/ShareScreens.kt` | `share/payloads.json` (`netflix-title`), `resolve-matched.json` | `p25QuickShare` |
+| P25 | Quick share: it failed on the TV | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Failed` |
+| P25 | Quick share: the TV didn't answer | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Offline` |
+| P25 | Quick share: music plays, its app didn't open | `QuickShareSheet` | `screens/ShareScreens.kt` | built in the test | `p25Partial` |
+| P25 | Quick share: the TV hasn't confirmed | `QuickShareSheet` | `screens/ShareScreens.kt` | `resolve-matched.json` | `p25Unconfirmed` |
+| P25 | Quick share: the link or the files | `QuickShareSheet` | `screens/ShareScreens.kt` | built in the test | `p25Choice` |
+| P25 | Quick share: only a picture was shared | `QuickShareSheet` | `screens/ShareScreens.kt` | built in the test | `p25PictureOnly` |
 | P26 | Media preview with choices | `PreviewScreen` (`PreviewChoices`) | `screens/CastScreens.kt` | `resolve-choices.json` | `p26PreviewChoices` |
 | P27 | Default TV for sharing | `ShareTvScreen` | `screens/ShareScreens.kt` | rows built in the test | `p27ShareTv` |
 | P28 | Mirroring quality | `MirrorQualityScreen` | `screens/MirrorScreens.kt` | none | `p28MirrorQuality` |
@@ -52,6 +58,9 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | U05 | App updates: installs from this app not allowed yet | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u05AllowInstalls` |
 | U06 | App updates: an update refused (other signing key) | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u06Refused` |
 | U07 | App updates: debug build | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u07DevelopmentBuild` |
+
+The P25 states with a spinner (connecting, opening, checking) have no image, because an endless
+animation never lets the capture settle; their texts and buttons are tested in `ShareScreensTest`.
 
 P25–P29 have no reference in `design/Phone/` yet, so `compare_screens.py` has nothing to put
 next to them. They reuse the shared pieces below and the P08 and P12 layouts.
