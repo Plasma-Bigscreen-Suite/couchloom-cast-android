@@ -9,9 +9,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.TestApp
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.idle
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -42,7 +44,31 @@ abstract class MirrorServiceBase {
 
     protected fun text(n: Notification?) = n?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
-    protected fun signal(id: String, body: String) = buildJsonObject { put("type", "mirror_signal"); put("mirror_id", id); put("sdp", body) }
+    protected fun answer(id: String, sdp: String = ANSWER) = buildJsonObject {
+        put("type", "mirror_signal"); put("mirror_id", id); put("sdp", buildJsonObject { put("type", "answer"); put("sdp", sdp) })
+    }
+
+    protected fun tvCandidate(id: String) = buildJsonObject {
+        put("type", "mirror_signal"); put("mirror_id", id)
+        put("candidate", buildJsonObject { put("candidate", "candidate:9 1 udp 2122260223 192.168.1.20 40000 typ host"); put("sdpMid", "0"); put("sdpMLineIndex", 0) })
+    }
+
+    protected fun problem(id: String, message: String) = buildJsonObject {
+        put("type", "mirror_signal"); put("mirror_id", id)
+        put("problem", buildJsonObject { put("code", "timeout"); put("message", message) })
+    }
+
+    /** What the phone sent on the events socket, oldest first. */
+    protected fun sent(): List<JsonObject> = app.api.socket.sent.map { WireJson.parseToJsonElement(it).jsonObject }
+
+    protected fun waitFor(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+    companion object {
+        const val OFFER = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\na=sendonly\r\n"
+        const val ANSWER = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\na=recvonly\r\n"
+        const val HOST = "candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"
+        const val SRFLX = "candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 192.168.1.30 rport 50000"
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -59,7 +85,10 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertEquals(7, app.transport.result!!.getIntExtra("grant", 0))
         assertTrue(app.transport.calls.single().startsWith("start "))
 
-        app.transport.onEvent(MirrorTransport.Event.Connected); idle()
+        app.transport.listener.offer(OFFER); idle()
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1"))); idle()
+        app.transport.listener.iceState("CONNECTED"); idle()
+        app.transport.listener.connectionState("CONNECTED"); idle()
         assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
         assertEquals("m-1", ui.mirror.mirrorId)
         val nm = app.getSystemService(NotificationManager::class.java)
@@ -68,45 +97,101 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertEquals("Mirroring to your TV", live.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals("Stop mirroring", live.actions.single().title.toString())
         assertEquals(NotificationManager.IMPORTANCE_LOW, nm.getNotificationChannel("mirror").importance)
+        // A repeated state changes nothing.
+        app.transport.listener.connectionState("CONNECTED"); idle()
 
-        // Once live, the connect timeout does nothing.
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(21))
+        // Once live, the connect wait does nothing.
+        waitFor(26)
         assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
         assertFalse("stop" in app.transport.calls)
         assertFalse(shadow.isStoppedBySelf)
     }
 
-    @Test fun signalsForThisMirrorReachTheTransportAndAnswersGoOverTheSocket() {
+    @Test fun theOfferCandidatesAndAnswerTravelInOrder() {
         app.pair()
         launch()
-        app.api.emit(StreamMessage.MirrorSignal(signal("m-1", "answer")))
-        app.api.emit(StreamMessage.MirrorSignal(signal("m-other", "stale")))
+        // libwebrtc may report candidates before the offer's local description is set: they wait.
+        app.transport.listener.candidate(HOST, "0", 0)
+        app.transport.listener.candidate(SRFLX, "0", 0)
         idle()
-        assertEquals(listOf("answer"), app.transport.signals.map { it["sdp"]!!.jsonPrimitive.content })
+        assertTrue(app.api.socket.sent.isEmpty())
+        app.transport.listener.offer(OFFER); idle()
+        app.transport.listener.gatheringComplete(); idle()
+        val out = sent()
+        assertEquals(listOf("sdp", "candidate", "candidate"), out.map { it.keys.last() })
+        assertTrue(out.all { it["type"]!!.jsonPrimitive.content == "mirror_signal" && it["mirror_id"]!!.jsonPrimitive.content == "m-1" })
+        assertEquals("offer", out[0]["sdp"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(OFFER, out[0]["sdp"]!!.jsonObject["sdp"]!!.jsonPrimitive.content)
+        assertEquals(HOST, out[1]["candidate"]!!.jsonObject["candidate"]!!.jsonPrimitive.content)  // only host candidates leave
+        assertEquals(JsonNull, out[2]["candidate"])
 
-        assertTrue(app.transport.send(buildJsonObject { put("sdp", "offer") }))
-        val sent = WireJson.parseToJsonElement(app.api.socket.sent.last()).jsonObject
-        assertEquals("mirror_signal", sent["type"]!!.jsonPrimitive.content)
-        assertEquals("m-1", sent["mirror_id"]!!.jsonPrimitive.content)
-        assertEquals("offer", sent["sdp"]!!.jsonPrimitive.content)
+        // From the TV: a candidate before the answer waits for it; another mirror's signals are not ours.
+        app.api.emit(StreamMessage.MirrorSignal(tvCandidate("m-1")))
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-other", "stale")))
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1")))
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1", "again")))
+        idle()
+        assertEquals(
+            listOf("answer $ANSWER", "candidate candidate:9 1 udp 2122260223 192.168.1.20 40000 typ host 0 0"),
+            app.transport.calls.drop(1),
+        )
     }
 
-    @Test fun aFailedLinkStopsEverything() {
+    @Test fun theTvsReasonIsShownWhenItEndsTheMirror() {
         app.pair()
         val c = launch()
-        app.transport.onEvent(MirrorTransport.Event.Failed("The link to the TV failed.")); idle()
-        assertEquals(MirrorUi(MirrorUi.Phase.FAILED, "The link to the TV failed.", null), ui.mirror)
+        app.transport.listener.offer(OFFER); idle()
+        app.api.emit(StreamMessage.MirrorSignal(problem("m-1", "The phone and the TV could not reach each other on this network"))); idle()
+        assertEquals(MirrorUi(MirrorUi.Phase.FAILED, "The phone and the TV could not reach each other on this network", null), ui.mirror)
         assertEquals("stop", app.transport.calls.last())
         assertTrue(app.api.called("mirrorStop m-1"))
         assertTrue(shadowOf(c.get()).isStoppedBySelf)
         assertTrue(shadowOf(c.get()).isForegroundStopped)
         assertNull(shadowOf(c.get()).lastForegroundNotification)
+        // Late events of the ended link change nothing.
+        app.transport.listener.connectionState("CONNECTED"); idle()
+        assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+    }
+
+    @Test fun aLinkThatFailsSaysHowFarItGot() {
+        app.pair()
+        launch()
+        app.transport.listener.offer(OFFER); idle()
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1"))); idle()
+        app.transport.listener.iceState("CHECKING"); idle()
+        app.transport.listener.connectionState("FAILED"); idle()
+        assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+        assertEquals(MirrorLink.NO_ROUTE, ui.mirror.message)
+    }
+
+    @Test fun anOfferWithoutVideoNeverLeavesThePhone() {
+        app.pair()
+        launch()
+        app.transport.listener.offer("v=0\r\nm=video 0 UDP/TLS/RTP/SAVPF 0\r\na=sendrecv\r\n"); idle()
+        assertTrue(app.api.socket.sent.isEmpty())
+        assertEquals(MirrorUi(MirrorUi.Phase.FAILED, MirrorLink.NO_CODEC, null), ui.mirror)
+    }
+
+    @Test fun theTransportsOwnFailureIsShown() {
+        app.pair()
+        launch()
+        app.transport.listener.failed("Android didn’t let the app capture the screen."); idle()
+        assertEquals("Android didn’t let the app capture the screen.", ui.mirror.message)
+        assertEquals("stop", app.transport.calls.last())
+    }
+
+    @Test fun aLostEventsSocketEndsTheMirror() {
+        app.pair()
+        launch()
+        app.api.socket.accept = false
+        app.transport.listener.offer(OFFER); idle()
+        assertEquals(MirrorUi(MirrorUi.Phase.FAILED, MirrorLink.SOCKET_LOST, null), ui.mirror)
     }
 
     @Test fun aRevokedCaptureIsAPlainStop() {
         app.pair()
         val c = launch()
-        app.transport.onEvent(MirrorTransport.Event.Revoked); idle()
+        app.transport.listener.revoked(); idle()
         assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
         assertNull(ui.mirror.message)
         assertTrue(shadowOf(c.get()).isStoppedBySelf)
@@ -116,15 +201,25 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertEquals(1, app.transport.calls.count { it == "stop" })
     }
 
-    @Test fun aLinkThatNeverConnectsFailsAfterTwentySeconds() {
+    @Test fun aTvThatNeverAnswersFailsAfterTheWait() {
         app.pair()
         launch()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(19))
+        app.transport.listener.offer(OFFER); idle()
+        waitFor(24)
         assertEquals(MirrorUi.Phase.CONNECTING, ui.mirror.phase)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        waitFor(2)
         assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
-        assertEquals("The TV didn’t answer. Mirroring stopped.", ui.mirror.message)
+        assertEquals(MirrorLink.NO_ANSWER, ui.mirror.message)
         assertTrue("stop" in app.transport.calls)
+    }
+
+    @Test fun anAnsweredLinkThatNeverConnectsBlamesTheNetwork() {
+        app.pair()
+        launch()
+        app.transport.listener.offer(OFFER); idle()
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1"))); idle()
+        waitFor(26)
+        assertEquals(MirrorLink.NO_ROUTE, ui.mirror.message)
     }
 
     @Test fun theStopActionEndsTheSession() {
@@ -134,12 +229,16 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
         assertTrue(app.api.called("mirrorStop m-1"))
         assertTrue(shadowOf(c.get()).isStoppedBySelf)
+        // Steps that arrive after the stop are dropped.
+        app.transport.listener.contentSize(2400, 1080); idle()
+        app.transport.listener.offer(OFFER); idle()
+        assertEquals(1, app.transport.calls.count { it.startsWith("resize") || it == "stop" })
     }
 
     @Test fun destroyingALiveSessionStopsIt() {
         app.pair()
         val c = launch()
-        app.transport.onEvent(MirrorTransport.Event.Connected); idle()
+        app.transport.listener.connectionState("CONNECTED"); idle()
         c.destroy(); idle()
         assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
         assertEquals("stop", app.transport.calls.last())
@@ -165,12 +264,15 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertFalse(app.api.called("mirrorStop"))
     }
 
-    @Test fun rotationResizesTheCapture() {
+    @Test fun rotationResizesTheCaptureBeforeAndroid14() {
         app.pair()
         val c = launch()
         RuntimeEnvironment.setQualifiers("w1600dp-h800dp-mdpi")
         c.get().onConfigurationChanged(Configuration(app.resources.configuration))
         assertEquals("resize 1280x640", app.transport.calls.last())
+        // The same size again: nothing to do.
+        c.get().onConfigurationChanged(Configuration(app.resources.configuration))
+        assertEquals(1, app.transport.calls.count { it.startsWith("resize") })
     }
 
     @Test fun rotationBeforeTheLinkStartsIsIgnored() {
@@ -208,6 +310,28 @@ class MirrorServiceTest : MirrorServiceBase() {
     }
 }
 
+/** Android 14+: the capture follows the captured content's size; display changes are not used. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = TestApp::class, qualifiers = "w360dp-h800dp-xxhdpi")
+class MirrorServiceUTest : MirrorServiceBase() {
+    @Test fun theCaptureFollowsTheContentSize() {
+        app.pair()
+        val c = launch()
+        assertEquals("start 576x1280", app.transport.calls.single())
+        // Capture started: the content is the portrait screen, as captured already.
+        app.transport.listener.contentSize(1080, 2400); idle()
+        assertEquals(1, app.transport.calls.size)
+        // The phone turns: landscape, then back.
+        app.transport.listener.contentSize(2400, 1080); idle()
+        app.transport.listener.contentSize(1080, 2400); idle()
+        assertEquals(listOf("resize 1280x576", "resize 576x1280"), app.transport.calls.drop(1))
+        // A display configuration change is left to the content callback.
+        RuntimeEnvironment.setQualifiers("w800dp-h360dp-xxhdpi")
+        c.get().onConfigurationChanged(Configuration(app.resources.configuration))
+        assertEquals(3, app.transport.calls.size)
+    }
+}
+
 /** Android 10 has no window metrics; the real display size is used. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], application = TestApp::class, qualifiers = "w360dp-h640dp-xhdpi")
@@ -216,7 +340,7 @@ class MirrorServiceQTest : MirrorServiceBase() {
         app.pair()
         launch()
         assertEquals("start 720x1280", app.transport.calls.single())
-        app.transport.onEvent(MirrorTransport.Event.Connected); idle()
+        app.transport.listener.connectionState("CONNECTED"); idle()
         assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
     }
 }

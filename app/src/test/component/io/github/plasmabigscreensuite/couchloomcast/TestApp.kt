@@ -43,19 +43,18 @@ class TestApp : CouchloomApplication() {
 /** Runs what is due on the main looper (the app's coroutines run there). */
 fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-/** Records what the mirror service asks of the transport and lets a test answer for the link. */
+/** Records what the mirror service asks of the transport and lets a test speak for libwebrtc. */
 class FakeMirrorTransport : MirrorTransport {
     val calls = mutableListOf<String>()
-    val signals = mutableListOf<JsonObject>()
     var created = 0
     var result: Intent? = null
-    lateinit var send: (JsonObject) -> Boolean
-    lateinit var onEvent: (MirrorTransport.Event) -> Unit
+    lateinit var listener: MirrorTransport.Listener
 
-    override fun start(projectionResult: Intent, width: Int, height: Int, send: (JsonObject) -> Boolean, onEvent: (MirrorTransport.Event) -> Unit) {
-        calls += "start ${width}x$height"; result = projectionResult; this.send = send; this.onEvent = onEvent
+    override fun start(projectionResult: Intent, width: Int, height: Int, listener: MirrorTransport.Listener) {
+        calls += "start ${width}x$height"; result = projectionResult; this.listener = listener
     }
-    override fun onSignal(signal: JsonObject) { signals += signal }
+    override fun applyAnswer(sdp: String) { calls += "answer $sdp" }
+    override fun addCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) { calls += "candidate $candidate $sdpMid $sdpMLineIndex" }
     override fun resize(width: Int, height: Int) { calls += "resize ${width}x$height" }
     override fun stop() { calls += "stop" }
 }
