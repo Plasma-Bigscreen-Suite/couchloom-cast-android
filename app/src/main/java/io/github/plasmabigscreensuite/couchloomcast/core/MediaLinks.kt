@@ -38,6 +38,7 @@ object MediaLinks {
         Service("IMDb", setOf("imdb.com")) { p, _ ->
             p.getOrNull(p.indexOf("title") + 1)?.takeIf { "title" in p && imdbId.matches(it) && p.none { s -> s.startsWith("mediaviewer") } }
         },
+        Service("IMDb", setOf("imdb.to")) { p, _ -> page(p)?.let { "short/$it" } },
         Service("TMDB", setOf("themoviedb.org")) { p, _ -> after(p, "movie", "tv") },
         Service("Trakt", setOf("trakt.tv", "app.trakt.tv")) { p, _ -> page(p).takeIf { p.size >= 2 && p[0] in setOf("movies", "shows") } },
         Service("Letterboxd", setOf("letterboxd.com")) { p, _ -> after(p, "film") },

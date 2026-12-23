@@ -98,6 +98,8 @@ android {
         getByName("test") {
             // Tests read the contract fixtures copied from couchloom-cast (contract/, see README.md).
             resources.directories.add("../contract/fixtures")
+            // Fixtures of the next receiver, until contract/ is refreshed from its release (next/, never in contract/).
+            resources.directories.add("src/test/fixtures")
             kotlin.directories.add("src/test/support")
             (testLevel?.let(::listOf) ?: testLevels).forEach { kotlin.directories.add("src/test/$it") }
         }

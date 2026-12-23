@@ -16,7 +16,8 @@ class MediaLinksTest {
 
     @Test fun everyServiceTheTvOpensInAnAppIsKnown() {
         // The contract's table: what a dedicated resolver opens names something; the web resolver's links don't.
-        val cases = WireJson.parseToJsonElement(Fixtures.text("share/payloads.json")).jsonObject["cases"]!!.jsonArray.map { it.jsonObject }
+        val cases = listOf("share/payloads.json", "next/share/payloads.json")
+            .flatMap { WireJson.parseToJsonElement(Fixtures.text(it)).jsonObject["cases"]!!.jsonArray }.map { it.jsonObject }
         for (c in cases) {
             val resolver = c["resolver"]?.jsonPrimitive?.content ?: continue
             val id = c["id"]!!.jsonPrimitive.content

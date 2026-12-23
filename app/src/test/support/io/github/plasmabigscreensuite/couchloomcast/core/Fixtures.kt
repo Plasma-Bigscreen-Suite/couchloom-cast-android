@@ -10,4 +10,7 @@ object Fixtures {
 
     /** The `value` of a documented response body in `responses/`. */
     fun response(name: String): JsonElement = WireJson.parseToJsonElement(text("responses/$name")).jsonObject["value"]!!
+
+    /** The same for a body only the next receiver sends (app/src/test/fixtures/next, until contract/ has it). */
+    fun next(name: String): JsonElement = WireJson.parseToJsonElement(text("next/responses/$name")).jsonObject["value"]!!
 }

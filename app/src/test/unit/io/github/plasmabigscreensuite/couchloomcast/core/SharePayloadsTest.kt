@@ -14,7 +14,8 @@ import org.junit.Test
 /** Share intake against the contract's table of what phone apps really send (`share/payloads.json`). */
 class SharePayloadsTest {
     private val table = WireJson.parseToJsonElement(Fixtures.text("share/payloads.json")).jsonObject
-    private val cases = table["cases"]!!.jsonArray.map { it.jsonObject }
+    private val cases = listOf("share/payloads.json", "next/share/payloads.json")
+        .flatMap { WireJson.parseToJsonElement(Fixtures.text(it)).jsonObject["cases"]!!.jsonArray }.map { it.jsonObject }
 
     private fun JsonObject.str(key: String): String? = this[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
 
