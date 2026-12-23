@@ -107,7 +107,7 @@ class MirrorDiagnosticsTest {
 
     @Test fun onlyLocalHostCandidatesLeaveThePhone() {
         fun local(address: String, type: String = "host") = MirrorSignals.isLocalHost("candidate:1 1 udp 2122260223 $address 50000 typ $type generation 0")
-        listOf("10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.30.5", "169.254.1.1", "fd12:3456::1", "FC00::1", "fe80::1", "febf::1", "1f2e-3d.local").forEach { assertTrue(it, local(it)) }
+        listOf("10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.5", "169.254.1.1", "fd12:3456::1", "FC00::1", "fe80::1", "febf::1", "1f2e-3d.local").forEach { assertTrue(it, local(it)) }
         listOf("203.0.113.9", "172.32.0.1", "172.15.0.1", "192.169.0.1", "169.253.0.1", "100.64.0.1", "2001:db8::1", "fec0::1", "::1", "example").forEach { assertTrue(it, !local(it)) }
         assertTrue(!local("192.168.1.2", "srflx"))
         assertTrue(!MirrorSignals.isLocalHost("typ host"))
