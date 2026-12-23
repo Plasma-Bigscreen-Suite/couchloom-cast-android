@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.core.content.edit
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,7 +81,7 @@ class TvStore(private val prefs: SharedPreferences, private val sealer: TokenSea
         prefs.getString(KEY, null)?.let { runCatching { WireJson.decodeFromString<List<PairedTv>>(it) }.getOrNull() } ?: emptyList()
 
     private fun save(list: List<PairedTv>) {
-        prefs.edit().putString(KEY, WireJson.encodeToString(list)).apply()
+        prefs.edit { putString(KEY, WireJson.encodeToString(list)) }
         state.value = list
     }
 
@@ -127,7 +128,7 @@ class Settings(private val prefs: SharedPreferences) {
     )
 
     fun set(key: String, value: Boolean) {
-        prefs.edit().putBoolean(key, value).apply()
+        prefs.edit { putBoolean(key, value) }
         state.value = read()
     }
 

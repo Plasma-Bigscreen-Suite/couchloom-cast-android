@@ -108,6 +108,21 @@ class AppController(
         }
     }
 
+    /**
+     * Why an app update must wait, said as "… when <reason>", or null when it may install now. An
+     * install replaces the process, so never during mirroring or a transfer, and an automatic one
+     * never while the app is in use (on screen, or its media controls or mirroring hold the TV).
+     */
+    fun updateBlocker(manual: Boolean): String? {
+        val u = _ui.value
+        return when {
+            u.mirror.phase in setOf(MirrorUi.Phase.AWAITING_CONSENT, MirrorUi.Phase.CONNECTING, MirrorUi.Phase.LIVE) -> "screen mirroring stops"
+            u.transfer?.phase in setOf(TransferUi.Phase.PREPARING, TransferUi.Phase.SENDING, TransferUi.Phase.VALIDATING) -> "the file transfer finishes"
+            !manual && holders > 0 -> "the app isn’t in use"
+            else -> null
+        }
+    }
+
     fun selectTv(tvId: String) {
         if (_ui.value.activeTvId == tvId && _ui.value.connection == Connection.Online) return
         disconnect()

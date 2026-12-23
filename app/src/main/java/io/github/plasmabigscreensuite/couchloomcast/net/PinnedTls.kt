@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.net
 
+import android.annotation.SuppressLint
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
@@ -21,6 +22,8 @@ class PinMismatchException(val seenPin: String) : CertificateException("The TVâ€
  * unauthenticated `GET /api/v1/info` on first contact; the learned pin is then shown to the person
  * (and checked against the discovery fingerprint) and every later request is pinned to it.
  */
+// Deliberately custom: it trusts exactly one SPKI pin (the paired TV's) instead of any CA.
+@SuppressLint("CustomX509TrustManager")
 class PinTrustManager(
     private val expectedPin: String?,
     private val onSeen: (String) -> Unit = {},

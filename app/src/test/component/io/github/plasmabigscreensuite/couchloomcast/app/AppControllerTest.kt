@@ -789,6 +789,22 @@ class AppControllerTest {
         h.api.emit(ev(h.ui.snapshot!!, "transfer", WireJson.encodeToJsonElement(TransferState.serializer(), TransferState("t-1", state = state))))
     }
 
+    @Test fun appUpdatesWaitForMirroringTransfersAndUse() = runTest {
+        val h = h()
+        assertNull("nothing going on", h.c.updateBlocker(manual = false))
+        h.online()
+        assertEquals("the app isn’t in use", h.c.updateBlocker(manual = false))
+        assertNull("the person asked for it", h.c.updateBlocker(manual = true))
+        h.c.mirrorPhase(MirrorUi.Phase.LIVE)
+        assertEquals("screen mirroring stops", h.c.updateBlocker(manual = true))
+        h.c.mirrorPhase(MirrorUi.Phase.STOPPED)
+        h.c.startTransfer(file)
+        settle(h) { h.ui.transfer?.phase == TransferUi.Phase.VALIDATING }
+        assertEquals("the file transfer finishes", h.c.updateBlocker(manual = true))
+        h.c.clearTransfer()
+        assertNull(h.c.updateBlocker(manual = true))
+    }
+
     @Test fun transferThenPreviewWhenTheTvIsReady() = runTest {
         val h = h()
         h.c.startTransfer(file) // no TV online

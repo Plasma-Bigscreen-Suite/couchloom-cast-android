@@ -9,6 +9,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.core.net.toUri
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.R
 import io.github.plasmabigscreensuite.couchloomcast.core.ShareInput
@@ -41,7 +42,7 @@ object ShareIntents {
 
     /** Fills in each stream's type, name and size from its provider, so intake can refuse what can't be sent. */
     fun withDetails(context: Context, input: ShareInput): ShareInput = input.copy(items = input.items.map { item ->
-        val uri = Uri.parse(item.uri)
+        val uri = item.uri.toUri()
         val type = item.mimeType ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
         val (name, size) = if (item.displayName != null && item.size != null) item.displayName to item.size else runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->

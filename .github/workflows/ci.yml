@@ -6,7 +6,9 @@
 # release APK is then signed with that key (app/build.gradle.kts reads the SIGNING_* variables).
 # With none of the four set, the release carries the UNSIGNED release APK
 # (couchloom-cast-X.Y.Z-unsigned.apk), which must be signed with apksigner before it can be
-# installed (README.md, "Release signing"). Some but not all of them set fails the build.
+# installed (README.md, "Release signing"). Some but not all of them set fails the build. After the
+# build, apksigner checks the signature (v2 or v3, not the debug key) and the job summary shows the
+# certificate's SHA-256 (README.md, "Verify a download").
 name: CI
 
 on:
@@ -50,11 +52,13 @@ jobs:
       integration: >-
         :app:testDebugUnitTest :app:coverageReport -Pcouchloom.testLevel=integration
       artifacts: app/build/ci-screens/*.png
-      # Android lint reports but never fails (lint.abortOnError = false in app/build.gradle.kts);
-      # the debug build has to succeed.
+      # Android lint fails on errors and reports warnings (lint { abortOnError = true } in
+      # app/build.gradle.kts); the debug build has to succeed; and no edit may give a dismissed
+      # CodeQL unpinned-tag alert a new fingerprint (tools/check_codeql_fingerprints.py).
       lint: |
         android lint: ./gradlew :app:lintDebug
         debug build: ./gradlew :app:assembleDebug
+        codeql fingerprints: python3 tools/check_codeql_fingerprints.py
 
   report:
     needs: [ci]
@@ -80,9 +84,13 @@ jobs:
       # before, so any versionCode is above the ones already out.
       initial-version: "0.1.0"
 
+  # Pull requests build the release APK too (minified, signed when the secrets are available) and
+  # check its signature, but nothing is uploaded or published; pushes to main release it.
   build:
-    needs: version
-    if: needs.version.outputs.release == 'true'
+    needs: [report, version]
+    if: >-
+      always() && needs.report.result == 'success' &&
+      (github.event_name == 'pull_request' || needs.version.outputs.release == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -98,10 +106,12 @@ jobs:
           java-version: "17"
           android-sdk-packages: platforms;android-37.2 build-tools;37.0.0
       # versionCode = major * 1000000 + minor * 1000 + patch, so minor and patch stay below 1000.
-      # The version goes into the APK only; it is never committed.
+      # The version goes into the APK only; it is never committed. A pull request builds 0.0.1
+      # (versionCode 1, like a local build).
       - name: Build the release APK
+        id: apk
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version || '0.0.1' }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -109,7 +119,7 @@ jobs:
         run: |
           set=0
           for name in SIGNING_KEYSTORE_BASE64 SIGNING_STORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
-            if [ -n "${!name}" ]; then set=$((set + 1)); fi
+            if [ -n "${!name}" ]; then set=$((set + 1)); else echo "SIGNING secret not set: $name"; fi
           done
           if [ "$set" -ne 0 ] && [ "$set" -ne 4 ]; then
             echo "::error::Only $set of the four SIGNING_* secrets are set; set all four, or none for an unsigned APK."
@@ -124,15 +134,74 @@ jobs:
             trap 'rm -f "$SIGNING_STORE_FILE"' EXIT
             base64 -d <<< "$SIGNING_KEYSTORE_BASE64" > "$SIGNING_STORE_FILE"
             ./gradlew :app:assembleRelease
+            if [ ! -f app/build/outputs/apk/release/app-release.apk ]; then
+              echo "::error::The signing secrets are set, but Gradle did not produce a signed app-release.apk."
+              exit 1
+            fi
             cp app/build/outputs/apk/release/app-release.apk "release/couchloom-cast-$VERSION.apk"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             unset SIGNING_KEYSTORE_BASE64 SIGNING_STORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD
-            echo "::warning::No SIGNING_* secrets: the release carries an unsigned APK; sign it with apksigner before installing."
+            echo "::warning::No SIGNING_* secrets (as in pull requests from forks and Dependabot): the APK is unsigned; sign it with apksigner before installing."
             ./gradlew :app:assembleRelease
             cp app/build/outputs/apk/release/app-release-unsigned.apk "release/couchloom-cast-$VERSION-unsigned.apk"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
           (cd release && sha256sum ./*.apk > SHA256SUMS && cat SHA256SUMS)
+      # A signed build must carry a valid v2 or v3 signature from the release key, never the debug key;
+      # its certificate fingerprint goes into the job summary (README.md, "Verify a download").
+      - name: Verify the APK signature
+        env:
+          SIGNED: ${{ steps.apk.outputs.signed }}
+        run: |
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          if [ "$SIGNED" != "true" ]; then
+            for apk in release/*.apk; do
+              case "$apk" in
+                *-unsigned.apk) ;;
+                *) echo "::error::$apk is named like a signed APK, but the build was unsigned."; exit 1 ;;
+              esac
+              if "$apksigner" verify "$apk" > /dev/null 2>&1; then
+                echo "::error::$apk carries a signature although no signing key was given."
+                exit 1
+              fi
+            done
+            echo "Unsigned APK (no SIGNING_* secrets): $(basename release/*.apk)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          apk=$(ls release/*.apk)
+          case "$apk" in
+            *-unsigned.apk) echo "::error::A signed build produced $apk."; exit 1 ;;
+          esac
+          if ! "$apksigner" verify --verbose --print-certs "$apk" > verify.txt 2>&1; then
+            cat verify.txt
+            echo "::error::apksigner does not verify $apk."
+            exit 1
+          fi
+          grep -v '^WARNING' verify.txt
+          if ! grep -Eq '^Verified using v(2|3) scheme .*: true$' verify.txt; then
+            echo "::error::$apk has no APK Signature Scheme v2 or v3 signature."
+            exit 1
+          fi
+          if grep -q 'certificate DN: .*CN=Android Debug' verify.txt; then
+            echo "::error::$apk is signed with a debug key."
+            exit 1
+          fi
+          digests=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p; s/^V[0-9.]* Signer: certificate SHA-256 digest: //p' verify.txt | sort -u)
+          if [ "$(printf '%s\n' "$digests" | grep -c .)" -ne 1 ]; then
+            echo "::error::Expected exactly one signing certificate, found: $digests"
+            exit 1
+          fi
+          {
+            echo "### Release APK signature"
+            echo
+            echo "\`$(basename "$apk")\` is signed (APK Signature Scheme v2/v3) with the certificate"
+            echo
+            echo "SHA-256: \`$digests\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Signing certificate SHA-256: $digests"
       - name: Upload
+        if: needs.version.outputs.release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-apk

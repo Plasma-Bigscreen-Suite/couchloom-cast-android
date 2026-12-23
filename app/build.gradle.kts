@@ -48,14 +48,26 @@ android {
             fun setting(property: String, env: String): String? =
                 providers.gradleProperty("couchloom.release.$property").orNull ?: System.getenv(env)?.ifEmpty { null }
             val ks = setting("storeFile", "SIGNING_STORE_FILE")
+            val signing = mapOf(
+                "storePassword" to setting("storePassword", "SIGNING_STORE_PASSWORD"),
+                "keyAlias" to setting("keyAlias", "SIGNING_KEY_ALIAS"),
+                "keyPassword" to setting("keyPassword", "SIGNING_KEY_PASSWORD"),
+            )
             if (ks != null) {
+                // A keystore without its passwords and alias would fall back to no signature at all.
+                val missing = signing.filterValues { it == null }.keys
+                require(missing.isEmpty()) { "Release signing: the keystore is set but not ${missing.joinToString()}" }
                 signingConfig = signingConfigs.create("ownerRelease") {
                     storeFile = file(ks)
-                    storePassword = setting("storePassword", "SIGNING_STORE_PASSWORD")
-                    keyAlias = setting("keyAlias", "SIGNING_KEY_ALIAS")
-                    keyPassword = setting("keyPassword", "SIGNING_KEY_PASSWORD")
+                    storePassword = signing.getValue("storePassword")
+                    keyAlias = signing.getValue("keyAlias")
+                    keyPassword = signing.getValue("keyPassword")
+                    // v2 for every supported Android version, v3 so the key can be rotated later; no v1 (minSdk 26).
+                    enableV1Signing = false
+                    enableV2Signing = true
+                    enableV3Signing = true
                 }
-            }
+            } else require(signing.values.all { it == null }) { "Release signing: the signing settings are set but not the keystore (storeFile)" }
         }
     }
 
@@ -110,8 +122,11 @@ android {
         }
     }
 
+    // Errors fail the build (and CI's lint job); warnings are reported only.
     lint {
-        abortOnError = false
+        abortOnError = true
+        warningsAsErrors = false
+        checkReleaseBuilds = true
     }
 }
 
@@ -143,6 +158,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
     implementation(libs.webrtc)
+    implementation(libs.work.runtime)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
@@ -154,6 +170,7 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.tls)
+    testImplementation(libs.work.testing)
     debugImplementation(libs.compose.ui.test.manifest)
 }
 

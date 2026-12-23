@@ -31,6 +31,7 @@ import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceReader
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalFakeInsets
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalImmediateArtwork
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
+import io.github.plasmabigscreensuite.couchloomcast.update.UpdateControls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -138,7 +139,8 @@ class NavHarness(private val rule: ComposeContentTestRule, snapshot: Snapshot = 
     }
 
     /** With [ownNav] the screen makes its own controller, so [nav] stays unset. */
-    fun launch(host: HostActions, start: String? = null, paired: Boolean = true, online: Boolean = true, ownNav: Boolean = false) {
+    fun launch(host: HostActions, start: String? = null, paired: Boolean = true, online: Boolean = true, ownNav: Boolean = false,
+               updates: UpdateControls? = null) {
         if (paired) pair()
         c = AppController(scope, store, settings, ItemReader(), { "Alex’s Pixel" }) { e, seen -> seen(PIN); others[e.host] ?: api }
         if (online) c.acquire()
@@ -150,7 +152,7 @@ class NavHarness(private val rule: ComposeContentTestRule, snapshot: Snapshot = 
                     if (ownNav) CouchloomNav(c, host, start, incoming, { handled++ })
                     else {
                         nav = rememberNavController()
-                        CouchloomNav(c, host, start, incoming, { handled++ }, nav)
+                        CouchloomNav(c, host, start, incoming, { handled++ }, nav, updates)
                     }
                 }
             }

@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Settings as AndroidSettings
@@ -22,24 +23,45 @@ import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
 import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
 import io.github.plasmabigscreensuite.couchloomcast.transfer.ContentSourceReader
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.ArtworkLoader
+import io.github.plasmabigscreensuite.couchloomcast.update.AndroidPackageFacts
+import io.github.plasmabigscreensuite.couchloomcast.update.AndroidUpdateNotifier
+import io.github.plasmabigscreensuite.couchloomcast.update.GitHubReleases
+import io.github.plasmabigscreensuite.couchloomcast.update.SessionInstaller
+import io.github.plasmabigscreensuite.couchloomcast.update.UpdateStore
+import io.github.plasmabigscreensuite.couchloomcast.update.Updater
+import io.github.plasmabigscreensuite.couchloomcast.update.WorkScheduling
+import io.github.plasmabigscreensuite.couchloomcast.update.unknownSourcesIntent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.Request
+import java.io.File
 
 open class CouchloomApplication : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     lateinit var controller: AppController private set
     lateinit var store: TvStore private set
+    lateinit var updater: Updater private set
     private val artCache = LruCache<String, ByteArray>(24)
 
     override fun onCreate() {
         super.onCreate()
         store = TvStore(getSharedPreferences("tvs", MODE_PRIVATE), newSealer())
         controller = AppController(scope, store, Settings.of(this), ContentSourceReader(contentResolver), ::deviceName, ::newApi)
+        updater = newUpdater()
     }
+
+    /** Release builds update themselves from GitHub; debug builds (another key) never do. */
+    protected open fun newUpdater(): Updater = Updater(
+        scope, UpdateStore(getSharedPreferences("updates", MODE_PRIVATE)), GitHubReleases(), AndroidPackageFacts(this),
+        SessionInstaller(this), AndroidUpdateNotifier(this), WorkScheduling(this), ::openActivity, { unknownSourcesIntent(this) },
+        File(noBackupFilesDir, "updates"), BuildConfig.VERSION_NAME, enabled = !BuildConfig.DEBUG, blocker = controller::updateBlocker,
+    )
+
+    /** Opens a system screen (the install confirmation, "Install unknown apps") from outside an Activity. */
+    fun openActivity(intent: Intent) = startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     // The platform edges, replaced in tests: the Keystore exists only on a device, and the TV is a
     // local fake receiver there.
@@ -48,7 +70,7 @@ open class CouchloomApplication : Application() {
     open fun newMirrorTransport(context: Context): MirrorTransport = WebRtcMirrorTransport(context)
 
     fun deviceName(): String =
-        (if (Build.VERSION.SDK_INT >= 25) AndroidSettings.Global.getString(contentResolver, AndroidSettings.Global.DEVICE_NAME) else null)
+        AndroidSettings.Global.getString(contentResolver, AndroidSettings.Global.DEVICE_NAME)
             ?.takeIf { it.isNotBlank() }?.take(48) ?: Build.MODEL.take(48)
 
     /** Receiver-served artwork only (`/api/v1/art/…`), fetched over the pinned, authenticated connection. */

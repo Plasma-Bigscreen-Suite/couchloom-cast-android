@@ -3,6 +3,7 @@ package io.github.plasmabigscreensuite.couchloomcast.transfer
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.net.toUri
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
@@ -26,7 +27,7 @@ class ContentSourceReader(private val resolver: ContentResolver) : SourceReader 
         var name = item.displayName
         var size = item.size ?: -1L
         runCatching {
-            resolver.query(Uri.parse(item.uri), arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            resolver.query(item.uri.toUri(), arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
                     val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val si = c.getColumnIndex(OpenableColumns.SIZE)
@@ -35,13 +36,13 @@ class ContentSourceReader(private val resolver: ContentResolver) : SourceReader 
                 }
             }
         }
-        val mime = item.mimeType ?: resolver.getType(Uri.parse(item.uri)) ?: "application/octet-stream"
+        val mime = item.mimeType ?: resolver.getType(item.uri.toUri()) ?: "application/octet-stream"
         val safeName = (name ?: "Shared file").replace(Regex("""[\\/\u0000-\u001f]"""), "_").take(120)
         return SourceMeta(safeName, size, mime)
     }
 
     override fun open(item: SharedItem): InputStream =
-        resolver.openInputStream(Uri.parse(item.uri)) ?: throw IOException("source unavailable")
+        resolver.openInputStream(item.uri.toUri()) ?: throw IOException("source unavailable")
 }
 
 /**
