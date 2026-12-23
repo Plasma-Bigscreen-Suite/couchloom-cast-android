@@ -84,13 +84,11 @@ jobs:
       # before, so any versionCode is above the ones already out.
       initial-version: "0.1.0"
 
-  # Pull requests build the release APK too (minified, signed when the secrets are available) and
-  # check its signature, but nothing is uploaded or published; pushes to main release it.
+  # The release APK (minified, signed with the release key) is built only for a release from main;
+  # its signature is checked before anything is published. Pull requests do not build it.
   build:
-    needs: [report, version]
-    if: >-
-      always() && needs.report.result == 'success' &&
-      (github.event_name == 'pull_request' || needs.version.outputs.release == 'true')
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -106,12 +104,11 @@ jobs:
           java-version: "17"
           android-sdk-packages: platforms;android-37.2 build-tools;37.0.0
       # versionCode = major * 1000000 + minor * 1000 + patch, so minor and patch stay below 1000.
-      # The version goes into the APK only; it is never committed. A pull request builds 0.0.1
-      # (versionCode 1, like a local build).
+      # The version goes into the APK only; it is never committed.
       - name: Build the release APK
         id: apk
         env:
-          VERSION: ${{ needs.version.outputs.version || '0.0.1' }}
+          VERSION: ${{ needs.version.outputs.version }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
