@@ -91,6 +91,9 @@ class FakeReceiver : AutoCloseable {
      */
     @Volatile var mirrorCapabilities: JsonObject? = null
 
+    /** The status, code and message a mirror request is refused with. Null: it is not. */
+    @Volatile var mirrorRefusal: Triple<Int, String, String>? = null
+
     /** The bodies of the mirror requests, refused ones too. */
     val mirrorRequests = CopyOnWriteArrayList<JsonObject>()
 
@@ -237,6 +240,7 @@ class FakeReceiver : AutoCloseable {
         val known = if (mirrorCapabilities == null) setOf("command_id") else setOf("command_id", "profile", "audio")
         val unknown = b.keys - known
         if (unknown.isNotEmpty()) return error(400, "invalid_request", "unknown keys: ${unknown.joinToString()}")
+        mirrorRefusal?.let { (http, code, message) -> return error(http, code, message) }
         // It plays the sound only when the phone asked for it and it can.
         val audio = b["audio"]?.jsonPrimitive?.content == "true" && mirrorCapabilities?.get("audio")?.jsonPrimitive?.content == "true"
         return ok(buildJsonObject { put("mirror_id", "m-1"); if (mirrorCapabilities != null) put("audio", audio) })

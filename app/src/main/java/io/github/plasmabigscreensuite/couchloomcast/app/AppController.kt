@@ -886,10 +886,11 @@ class AppController(
 
     /**
      * Asks the TV for a mirror session with the chosen quality; [audio] asks it to play the phone's
-     * sound too. Null: it refused. The TV is asked first what it can do: a receiver from before
+     * sound too. Null: there is no session, and [refused] got the reason when the TV gave one the
+     * person can act on. The TV is asked first what it can do: a receiver from before
      * `capabilities.mirror` refuses a request that says more than the command id.
      */
-    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false): MirrorSession? {
+    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false, refused: (String) -> Unit = {}): MirrorSession? {
         val a = api ?: return null
         val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
         return runCatching {
@@ -897,7 +898,14 @@ class AppController(
             val withAudio = audio && tv?.audio == true
             val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
             MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
-        }.getOrNull()
+        }.onFailure { e -> mirrorRefusal(e)?.let(refused) }.getOrNull()
+    }
+
+    /** Why the TV turned a mirror request down, for people. Null: nothing more is known than that it didn't start. */
+    private fun mirrorRefusal(e: Throwable) = when ((e as? ApiException)?.code) {
+        "forbidden" -> "The TV declined the request. Nothing was captured."
+        "expired" -> "Nobody answered on the TV in time. Try again."
+        else -> null
     }
 
     /** The connection details are on screen or not. */

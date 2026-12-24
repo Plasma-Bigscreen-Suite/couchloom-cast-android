@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +32,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.TALL
 import io.github.plasmabigscreensuite.couchloomcast.ui.isHeading
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.TvCapabilities
+import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -288,6 +290,29 @@ class MainActivityTest {
         assertEquals("Screen sharing wasn’t allowed. Nothing was captured.", ui.mirror.message)
         assertNull(shadowOf(app).peekNextStartedService())
     }
+
+    /** Consent given and the service run as Android would: what the mirror screen says when the TV answers with [code]. */
+    private fun refusedMirror(code: String, text: String) {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        app.pair()
+        app.api.fail["mirrorStart"] = { apiError(code) }
+        launch(Intent(MainActivity.ACTION_OPEN_MIRROR))
+        rule.onNodeWithText("Continue to Android").performClick()
+        shadowOf(activity).receiveResult(consentIntent(), Activity.RESULT_OK, Intent("projection"))
+        rule.waitForIdle()
+        val start = generateSequence { shadowOf(app).nextStartedService }.first { it.component!!.className == MirrorService::class.java.name }
+        Robolectric.buildService(MirrorService::class.java, start).create().startCommand(0, 1)
+        idle(); rule.waitForIdle()
+        rule.onNodeWithText(text).assertIsDisplayed()
+        rule.onNodeWithText("Try again").assertIsDisplayed()
+    }
+
+    @Test fun theMirrorScreenSaysTheTvDeclined() = refusedMirror("forbidden", "The TV declined the request. Nothing was captured.")
+
+    @Test fun theMirrorScreenSaysNobodyAnswered() = refusedMirror("expired", "Nobody answered on the TV in time. Try again.")
+
+    @Test fun theMirrorScreenKeepsTheGeneralTextForOtherRefusals() =
+        refusedMirror("unavailable", "The TV couldn’t start mirroring. Nothing was captured.")
 
     /** The TV plays phone audio and the person turned the switch on. */
     private fun wantAudio() {

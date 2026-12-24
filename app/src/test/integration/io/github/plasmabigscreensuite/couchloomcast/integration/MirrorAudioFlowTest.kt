@@ -31,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
@@ -50,8 +51,8 @@ class MirrorAudioFlowTest {
 
     @After fun end() { scope.cancel(); main.close(); tv.close() }
 
-    /** Starts a session against the TV and returns what the phone then says about its audio. */
-    private fun mirror(wanted: Boolean = true): MirrorAudioUi = runBlocking(main) {
+    /** Connects to the TV with the audio switch as [wanted]. */
+    private suspend fun connect(wanted: Boolean) {
         tv.trust("tok-1")
         store.add(tv.tvId, "Living Room TV", tv.host, tv.port, tv.pin, "d-1", "tok-1")
         withTimeout(15_000) { c.ui.first { it.tvs.isNotEmpty() } }
@@ -59,6 +60,11 @@ class MirrorAudioFlowTest {
         withTimeout(15_000) { c.ui.first { it.connection == Connection.Online } }
         c.setSetting("mirror_audio", wanted)
         withTimeout(15_000) { c.ui.first { it.settings.mirrorAudio == wanted } }
+    }
+
+    /** Starts a session against the TV and returns what the phone then says about its audio. */
+    private fun mirror(wanted: Boolean = true): MirrorAudioUi = runBlocking(main) {
+        connect(wanted)
         assertEquals("m-1", MirrorAudioSession(c, sender, scope).create(softwareOnly)!!.id)
         c.ui.value.mirrorAudio
     }
@@ -85,6 +91,23 @@ class MirrorAudioFlowTest {
         val asking = runCatching { runBlocking { CastApi(Endpoint(tv.host, tv.port, tv.pin, "tok-1")).mirrorStart("c-9", MirrorOptions("auto", audio = true)) } }
         assertEquals("invalid_request", (asking.exceptionOrNull() as ApiException).code)
     }
+
+    /** What the phone says when the TV refuses with [code]; null when it has no reason to give. */
+    private fun refusal(http: Int, code: String): String? = runBlocking(main) {
+        plays(true)
+        tv.mirrorRefusal = Triple(http, code, "In the TV’s words")
+        connect(wanted = true)
+        var reason: String? = null
+        assertNull(MirrorAudioSession(c, sender, scope).create(softwareOnly) { reason = it })
+        assertEquals("true", asked)
+        reason
+    }
+
+    @Test fun aDeclinedRequestIsToldApart() = assertEquals("The TV declined the request. Nothing was captured.", refusal(403, "forbidden"))
+
+    @Test fun anUnansweredRequestIsToldApart() = assertEquals("Nobody answered on the TV in time. Try again.", refusal(410, "expired"))
+
+    @Test fun aTvThatCannotMirrorGivesNoSuchReason() = assertNull(refusal(503, "unavailable"))
 
     @Test fun aTvWithoutAudioOutputGetsVideoOnly() {
         plays(false)
