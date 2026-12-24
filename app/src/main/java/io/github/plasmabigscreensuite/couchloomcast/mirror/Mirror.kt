@@ -117,10 +117,11 @@ class MirrorService : Service() {
         controller.mirrorPhase(MirrorUi.Phase.CONNECTING)
         scope.launch {
             val sound = MirrorAudioSession(controller, app.newMirrorAudio(this@MirrorService) { audio?.failed() }, scope).also { audio = it }
-            val session = sound.create(app.encoders)
+            var refusal = "The TV couldn’t start mirroring. Nothing was captured."
+            val session = sound.create(app.encoders) { refusal = it }
             // Stopped while the TV was answering: it must not wait for a phone that is gone.
             if (stopped) { sound.stop(); session?.let { controller.mirrorStopRemote(it.id) }; return@launch }
-            if (session == null) { finish("The TV couldn’t start mirroring. Nothing was captured."); return@launch }
+            if (session == null) { finish(refusal); return@launch }
             val id = session.id
             mirrorId = id
             val p = session.plan.also { plan = it }

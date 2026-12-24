@@ -275,6 +275,22 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertFalse(app.api.called("mirrorStop"))
     }
 
+    @Test fun aRefusedRequestSaysWhy() {
+        app.pair()
+        for ((code, text) in listOf(
+            "forbidden" to "The TV declined the request. Nothing was captured.",
+            "expired" to "Nobody answered on the TV in time. Try again.",
+            "unavailable" to "The TV couldn’t start mirroring. Nothing was captured.",
+        )) {
+            app.api.onMirrorStart = { throw apiError(code) }
+            val c = launch()
+            assertEquals(code, MirrorUi(MirrorUi.Phase.FAILED, text, null), ui.mirror)
+            assertTrue(shadowOf(c.get()).isStoppedBySelf)
+        }
+        assertEquals(0, app.transport.created)
+        assertFalse(app.api.called("mirrorStop"))
+    }
+
     @Test fun rotationResizesTheCaptureBeforeAndroid14() {
         app.pair()
         val c = launch()
