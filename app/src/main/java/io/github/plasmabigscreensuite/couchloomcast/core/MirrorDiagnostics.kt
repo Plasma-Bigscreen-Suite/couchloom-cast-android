@@ -113,13 +113,14 @@ object MirrorDetails {
 
     /**
      * One second in numbers for the log (`adb shell setprop log.tag.CouchloomMirror DEBUG`): no
-     * names, no addresses, nothing of the screen. `?` is not measured.
+     * names, no addresses, nothing of the screen. `?` is not measured. [wifiLock] is what the app
+     * holds; whether Android applies it, only `dumpsys wifi` knows.
      */
-    fun line(now: MirrorSample, previous: MirrorSample?): String {
+    fun line(now: MirrorSample, previous: MirrorSample?, wifiLock: String): String {
         fun per(of: (MirrorSample) -> Long?) = rate(now, previous, of)?.roundToInt() ?: "?"
         return "second encoder=${now.encoder ?: "?"} size=${now.sentWidth ?: "?"}x${now.sentHeight ?: "?"} in=${per { it.captured }} encoded=${per { it.encoded }} " +
             "sent_kbps=${per { s -> s.bytes?.let { it * 8 / 1000 } }} qp_avg=${quantizer(now, previous) ?: "?"} limited=${now.limitedBy ?: "?"} " +
-            "loss=${now.fractionLost ?: "?"} rtt_ms=${now.rtt?.let { (it * 1000).roundToInt() } ?: "?"} ${now.meter.orEmpty()}".trimEnd()
+            "loss=${now.fractionLost ?: "?"} rtt_ms=${now.rtt?.let { (it * 1000).roundToInt() } ?: "?"} wifi_lock=$wifiLock ${now.meter.orEmpty()}".trimEnd()
     }
 
     /** What a counter grew by a second between two samples; null when that was not measured. */

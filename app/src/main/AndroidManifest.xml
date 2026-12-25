@@ -19,6 +19,8 @@
          so no microphone foreground-service type or permission is declared. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Holding a Wi-Fi lock while a mirror is live (mirror/MirrorWifiLock.kt). Granted at install, no prompt. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app updates from this app's GitHub releases: install the downloaded APK, and on Android 12
          and later without a prompt once this app installed itself. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

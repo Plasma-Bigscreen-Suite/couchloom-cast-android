@@ -100,6 +100,7 @@ class MirrorService : Service() {
     private var watching: Job? = null
     private var connection: String? = null
     private var sample: MirrorSample? = null
+    private val wifiLock by lazy { MirrorWifiLock(this) }
     private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -162,6 +163,7 @@ class MirrorService : Service() {
             is MirrorLink.Step.AddCandidate -> t.addCandidate(step.candidate, step.sdpMid, step.sdpMLineIndex)
             MirrorLink.Step.Connected -> {
                 (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId, quality = plan?.summary)
+                wifiLock.acquire()
                 watch()
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
             }
@@ -218,7 +220,7 @@ class MirrorService : Service() {
             t.setFloor(next.floorKbps)
             follow()
         }
-        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, MirrorDetails.line(now, sample))
+        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, MirrorDetails.line(now, sample, wifiLock.state))
         val controller = (application as CouchloomApplication).controller
         if (controller.ui.value.mirror.detailsOpen) controller.mirrorMeasured(connection, now, sample)
         sample = now
@@ -246,6 +248,7 @@ class MirrorService : Service() {
     private fun finish(failure: String?) {
         if (stopped) return
         stopped = true
+        wifiLock.release()
         val controller = (application as CouchloomApplication).controller
         signalJob?.cancel()
         watching?.cancel()
