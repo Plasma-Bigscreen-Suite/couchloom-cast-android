@@ -23,6 +23,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import java.net.ServerSocket
+import org.robolectric.shadows.ShadowLog
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -136,6 +138,15 @@ class BareApp : CouchloomApplication() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = BareApp::class)
 class CouchloomApplicationFactoriesTest {
+    /** What fails on the way to the TV is in the log, where a report can take it from. */
+    @Test fun aFailedRequestIsLogged() {
+        val app = ApplicationProvider.getApplicationContext<BareApp>()
+        val closed = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        assertTrue(runCatching { runBlocking { app.api(Endpoint("127.0.0.1", closed, "pin", "tok")).remoteKey("up") } }.isFailure)
+        val line = ShadowLog.getLogsForTag("CouchloomMirror").single().msg
+        assertTrue(line, line.startsWith("POST remote: ConnectException") && line.endsWith("on a new connection"))
+    }
+
     @Test fun productionUsesTheKeystoreThePinnedApiAndWebRtc() {
         val app = ApplicationProvider.getApplicationContext<BareApp>()
         assertTrue(app.sealer() is KeystoreSealer)

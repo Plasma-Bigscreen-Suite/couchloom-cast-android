@@ -8,7 +8,6 @@ import io.github.plasmabigscreensuite.couchloomcast.core.CommandIds
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandReconciler
 import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.core.Folded
-import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.LookupOutcome
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
@@ -42,8 +41,6 @@ import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.MirrorOptions
 import io.github.plasmabigscreensuite.couchloomcast.net.PinMismatchException
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
-import io.github.plasmabigscreensuite.couchloomcast.net.isLostLink
-import io.github.plasmabigscreensuite.couchloomcast.net.kinds
 import io.github.plasmabigscreensuite.couchloomcast.net.staleRevision
 import io.github.plasmabigscreensuite.couchloomcast.net.UnreadableAnswerException
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
@@ -902,48 +899,22 @@ class AppController(
      * Asks the TV for a mirror session with the chosen quality; [audio] asks it to play the phone's
      * sound too. Null: there is no session, and [refused] got the reason when the TV gave one the
      * person can act on. The TV is asked first what it can do: a receiver from before
-     * `capabilities.mirror` refuses a request that says more than the command id. [note] gets what
-     * went wrong on the way, for the log.
+     * `capabilities.mirror` refuses a request that says more than the command id. [note] gets, for
+     * the log, that there was no TV to ask; the client logs what failed on the way.
      */
     suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false, note: (String) -> Unit = {}, refused: (String) -> Unit = {}): MirrorSession? {
         val a = api ?: run { note("mirror request: no TV to ask"); return null }
         val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
         return try {
-            val tv = mirrorCapabilities { onceMore("mirror capabilities", note) { a.info() } }
+            val tv = mirrorCapabilities(a)
             val withAudio = audio && tv?.audio == true
-            // The same command both times: a TV that did start the mirror answers with that one, never a second.
-            val command = CommandIds.new()
-            val created = onceMore("mirror request", note) { a.mirrorStart(command, tv?.let { MirrorOptions(profile.id, withAudio) }) }
+            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
             MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             mirrorRefusal(e)?.let(refused)
             null
-        }
-    }
-
-    /**
-     * [request], and once more after [RETRY_WAIT_MS] when its connection broke: a connection kept from an
-     * earlier request can be dead without the phone knowing, and only using it shows that. Safe only for a
-     * request that changes nothing the second time. Each failure goes to [note]: [what] failed, how and when.
-     */
-    private suspend fun <T> onceMore(what: String, note: (String) -> Unit, request: suspend () -> T): T {
-        var again = false
-        while (true) {
-            val began = System.nanoTime()
-            try {
-                return request()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val retry = !again && e.isLostLink()
-                val state = if (_ui.value.connection == Connection.Online) "connected" else "not connected"
-                note("$what: ${e.kinds()} after ${(System.nanoTime() - began) / 1_000_000} ms, $state" + if (retry) "; trying once more" else "")
-                if (!retry) throw e
-            }
-            again = true
-            delay(RETRY_WAIT_MS)
         }
     }
 
@@ -973,14 +944,13 @@ class AppController(
 
     /** Asks the active TV whether it plays phone audio. No answer leaves what is known. */
     suspend fun checkTvAudio() {
-        val a = api ?: return
-        mirrorCapabilities { a.info() }
+        mirrorCapabilities(api ?: return)
     }
 
     /** What the TV says it can do while mirroring; what it says about sound is kept. Null: an older receiver, or no answer. */
-    private suspend fun mirrorCapabilities(ask: suspend () -> InfoResponse): MirrorCapabilities? {
+    private suspend fun mirrorCapabilities(a: ReceiverApi): MirrorCapabilities? {
         val tvId = _ui.value.activeTvId
-        val info = try { ask() } catch (e: CancellationException) { throw e } catch (e: Exception) { return null }
+        val info = try { a.info() } catch (e: CancellationException) { throw e } catch (e: Exception) { return null }
         val tv = info.capabilities.mirror
         _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(tvId = tvId, tvPlays = tv?.audio == true)) }
         return tv
@@ -1130,7 +1100,5 @@ class AppController(
         const val CONFIRM_LIMIT_MS = 60_000L
         /** The TV ends an unanswered question after 2 minutes and a choice of title after 5. */
         const val APPROVAL_LIMIT_MS = 330_000L
-        /** Before a request whose connection broke is made again: a moment for the network to come back. */
-        const val RETRY_WAIT_MS = 500L
     }
 }

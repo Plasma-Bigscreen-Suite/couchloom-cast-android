@@ -60,6 +60,7 @@ class EventStream(private val api: CastApi) {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                api.client.dropKeptConnections()
                 trySendBlocking(StreamMessage.Closed(response?.code ?: -1, t.message ?: "", t)); channel.close()
             }
         })

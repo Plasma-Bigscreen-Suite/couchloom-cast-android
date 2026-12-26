@@ -39,6 +39,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
@@ -56,7 +57,8 @@ class ReceiverFlowTest {
         override fun describe(item: SharedItem) = SourceMeta("clip.mp4", file.size.toLong(), "video/mp4")
         override fun open(item: SharedItem) = ByteArrayInputStream(file)
     }
-    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) }
+    private val notes = CopyOnWriteArrayList<String>()
+    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) { notes += it } }
 
     @After fun end() { scope.cancel(); main.close(); tv.close() }
 
@@ -171,7 +173,7 @@ class ReceiverFlowTest {
         eventually("the setting") { ui.settings.mirrorProfile == "high" }
     }
 
-    private fun mirror(notes: MutableList<String> = mutableListOf()) = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true, note = { notes += it }) }
+    private fun mirror() = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }
 
     private fun playsSound() { tv.mirrorCapabilities = buildJsonObject { put("audio", true) } }
 
@@ -181,13 +183,12 @@ class ReceiverFlowTest {
         trusted()
         // Everything asked at the start is answered: one connection is left, and it is idle.
         eventually("the history") { ui.history.loaded }
-        tv.hangsUpAfterInfo = true
-        val notes = mutableListOf<String>()
-        val session = mirror(notes)
+        tv.hangsUpAfter = "/api/v1/info"
+        val session = mirror()
         assertEquals("$notes", "m-1", session?.id)
         assertTrue(session!!.plan.audio)
         assertEquals("the lost request never reached the TV", 1, tv.mirrorRequests.size)
-        assertTrue("$notes", notes.single().startsWith("mirror request: ") && notes.single().endsWith("; trying once more"))
+        assertTrue("$notes", notes.single().startsWith("POST mirror: ") && notes.single().endsWith("on a kept connection; trying once more"))
     }
 
     @Test fun aMirrorRequestLostOnTheWayIsSentOnceMore() {
@@ -199,8 +200,8 @@ class ReceiverFlowTest {
         // Lost twice: the person hears it, there is no third try.
         val before = tv.log.count { it == "POST /api/v1/mirror" }
         tv.mirrorsCut.set(5)
-        val notes = mutableListOf<String>()
-        assertEquals(null, mirror(notes))
+        notes.clear()
+        assertEquals(null, mirror())
         assertEquals(2, tv.log.count { it == "POST /api/v1/mirror" } - before)
         assertEquals(notes.toString(), 2, notes.size)
         assertTrue("no address in ${notes}", notes.none { tv.host in it || "${tv.port}" in it })

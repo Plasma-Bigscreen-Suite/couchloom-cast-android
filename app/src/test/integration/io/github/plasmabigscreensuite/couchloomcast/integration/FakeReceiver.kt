@@ -106,8 +106,11 @@ class FakeReceiver : AutoCloseable {
     val mirrorsCut = AtomicInteger()
     val mirrorAnswersCut = AtomicInteger()
 
-    /** While set, the TV closes the connection behind each answer to `/api/v1/info`, without saying so in the answer. */
-    @Volatile var hangsUpAfterInfo = false
+    /** The TV closes the connection behind each answer to this path, without saying so in the answer. */
+    @Volatile var hangsUpAfter: String? = null
+
+    /** How many of the next answers to a command are lost: the TV has the command, the phone can't know. */
+    val commandAnswersCut = AtomicInteger()
 
     /** What `/api/v1/resolve` answers with instead of a fixture. */
     @Volatile var resolveBody: JsonElement? = null
@@ -177,7 +180,10 @@ class FakeReceiver : AutoCloseable {
 
     private val cut = SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)
 
-    private fun handle(r: RecordedRequest): MockResponse {
+    private fun handle(r: RecordedRequest): MockResponse =
+        answer(r).let { if (r.url.encodedPath == hangsUpAfter) it.newBuilder().onResponseEnd(cut).build() else it }
+
+    private fun answer(r: RecordedRequest): MockResponse {
         val path = r.url.encodedPath
         log += "${r.method} $path"
         val body = r.body?.utf8()?.takeIf { it.isNotBlank() && r.headers["Content-Type"]?.startsWith("application/json") == true }
@@ -187,7 +193,6 @@ class FakeReceiver : AutoCloseable {
             path == "/api/v1/info" -> return ok(JsonObject(Fixtures.olderInfo() + mapOf(
                 "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available")) +
                 (mirrorCapabilities?.let { mapOf("capabilities" to buildJsonObject { put("mirror", it) }) } ?: emptyMap())))
-                .let { if (hangsUpAfterInfo) it.newBuilder().onResponseEnd(cut).build() else it }
             path == "/api/v1/pair/start" -> return ok(buildJsonObject {
                 // A code typed on the phone is answered with the code both screens then show; an offer has a fixed one.
                 val typed = body?.get("code")?.let { it as? JsonPrimitive }?.contentOrNull
@@ -285,7 +290,7 @@ class FakeReceiver : AutoCloseable {
             buildJsonObject { put("command_id", id); put("status", status); put("revision", revision) }
         }
         // The headers go out, then the connection breaks before the body: the phone can't know the outcome.
-        if (linkDown) return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(result.toString())
+        if (linkDown || commandAnswersCut.getAndDecrement() > 0) return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(result.toString())
             .onResponseBody(SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)).build()
         return ok(result)
     }
