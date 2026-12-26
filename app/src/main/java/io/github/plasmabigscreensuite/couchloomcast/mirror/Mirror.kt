@@ -92,6 +92,7 @@ class MirrorService : Service() {
     private var mirrorId: String? = null
     private var signalJob: Job? = null
     private var goneJob: Job? = null
+    private var lostJob: Job? = null
     private var plan: MirrorPlan? = null
     private var rate: MirrorRateControl? = null
     /** The size of what is shared, before it is made to fit [plan]. */
@@ -138,7 +139,7 @@ class MirrorService : Service() {
             val p = session.plan.also { plan = it }
             rate = MirrorRateControl(p.floorKbps, p.longEdge)
             Log.i(TAG, "$id: $p")
-            val l = MirrorLink(send = { payload -> controller.sendMirrorSignal(id, payload) }) { Log.i(TAG, "$id: $it") }
+            val l = MirrorLink(send = { payload -> controller.sendMirrorSignal(id, payload) }, now = SystemClock::elapsedRealtime) { Log.i(TAG, "$id: $it") }
             link = l
             content = displaySize()
             val first = fitted(p).also { size = it }
@@ -177,6 +178,10 @@ class MirrorService : Service() {
                 (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId, quality = plan?.summary)
                 watch()
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
+            }
+            is MirrorLink.Step.Wait -> {
+                lostJob?.cancel()
+                lostJob = scope.launch { delay(step.ms); apply(link?.lost()) }
             }
             is MirrorLink.Step.End -> finish(step.message)
             null -> {}
@@ -262,6 +267,7 @@ class MirrorService : Service() {
         val controller = (application as CouchloomApplication).controller
         signalJob?.cancel()
         goneJob?.cancel()
+        lostJob?.cancel()
         watching?.cancel()
         turning?.cancel()
         Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")

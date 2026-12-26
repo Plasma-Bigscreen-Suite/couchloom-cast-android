@@ -260,8 +260,50 @@ class MirrorServiceTest : MirrorServiceBase() {
         shownLive()
         state("m-1")
         app.transport.listener.iceState("DISCONNECTED"); idle()
+        waitFor(7)
+        assertEquals("it may recover", MirrorUi.Phase.LIVE, ui.mirror.phase)
         state(null)
         endedWith(MirrorLink.LINK_LOST)
+    }
+
+    @Test fun theTvClosesTheVideoLinkBeforeItsStateSaysSo() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        // The order and the longest gap measured on a phone.
+        app.transport.listener.iceState("DISCONNECTED"); idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(41))
+        app.api.emit(StreamMessage.Event(EventEnvelope("event", app.api.snapshot.revision + 1, "mirror", JsonNull))); idle()
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aFailedVideoLinkWaitsForTheTvsNotice() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.transport.listener.iceState("FAILED"); app.transport.listener.connectionState("FAILED"); idle()
+        waitFor(1)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        state(null)
+        endedWith(MirrorLink.TV_CLOSED)
+        waitFor(10)
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aFailedVideoLinkWithoutANoticeIsALostLink() {
+        app.pair()
+        val c = shownLive()
+        state("m-1")
+        app.transport.listener.iceState("DISCONNECTED"); idle()
+        waitFor(4)
+        app.transport.listener.iceState("FAILED"); app.transport.listener.connectionState("FAILED"); idle()
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        waitFor(3)
+        assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+        assertEquals(MirrorLink.LINK_LOST, ui.mirror.message)
+        assertEquals("stop", app.transport.calls.last())
+        assertTrue("the TV may still have it", app.api.called("mirrorStop m-1"))
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
     }
 
     @Test fun anotherTvsStateSaysNothingAboutThisMirror() {

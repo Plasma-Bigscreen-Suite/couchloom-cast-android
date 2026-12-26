@@ -13,7 +13,12 @@ import kotlinx.serialization.json.JsonObject
  * the offer went out wait for it. The TV's answer is applied once; candidates from the TV that
  * arrive before it wait for it. [log] gets one line per step for logcat, never an address.
  */
-class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (String) -> Unit = {}) {
+class MirrorLink(
+    private val send: (JsonObject) -> Boolean,
+    /** Milliseconds on a clock that never steps back. */
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val log: (String) -> Unit = {},
+) {
     enum class Stage { PREPARING, OFFERED, ANSWERED, REACHED, CONNECTED, ENDED }
 
     /** What the peer connection or the service has to do next. */
@@ -21,6 +26,8 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
         data class ApplyAnswer(val sdp: String) : Step
         data class AddCandidate(val candidate: String, val sdpMid: String?, val sdpMLineIndex: Int) : Step
         data object Connected : Step
+        /** The live link failed. Call [lost] after [ms], unless the TV says first that it closed the mirror. */
+        data class Wait(val ms: Long) : Step
         data class End(val message: String) : Step
     }
 
@@ -31,8 +38,10 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     private var hostCandidates = 0
     private var skippedCandidates = 0
     private val pendingRemote = mutableListOf<Step.AddCandidate>()
-    /** Nothing gets through at the moment; it may recover. */
-    private var broken = false
+    /** Since when nothing gets through, or null; it may recover. */
+    private var brokenAt: Long? = null
+    /** The live link failed and [lost] is due. */
+    private var failing = false
 
     /** The local offer is set: send it, then whatever was gathered meanwhile. */
     fun offer(sdp: String): Step? {
@@ -92,10 +101,10 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     fun ice(state: String): Step? {
         if (stage == Stage.ENDED) return null
         log("ICE $state")
-        broken = state == "DISCONNECTED"
+        follow(state)
         return when (state) {
             "CONNECTED", "COMPLETED" -> { if (stage < Stage.REACHED) stage = Stage.REACHED; null }
-            "FAILED" -> end(if (stage >= Stage.CONNECTED) LINK_LOST else noRoute())
+            "FAILED" -> if (stage == Stage.CONNECTED) fail() else end(noRoute())
             else -> null
         }
     }
@@ -104,29 +113,49 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     fun connection(state: String): Step? {
         if (stage == Stage.ENDED) return null
         log("connection $state")
-        broken = state == "DISCONNECTED"
+        follow(state)
         return when (state) {
             "CONNECTED" -> if (stage == Stage.CONNECTED) null else { stage = Stage.CONNECTED; Step.Connected }
-            "FAILED" -> end(
-                when {
-                    stage >= Stage.CONNECTED -> LINK_LOST
-                    stage == Stage.REACHED -> NOT_SECURED
-                    else -> noRoute()
-                },
-            )
+            "FAILED" -> when (stage) {
+                Stage.CONNECTED -> fail()
+                Stage.REACHED -> end(NOT_SECURED)
+                else -> end(noRoute())
+            }
             "CLOSED" -> end(TV_CLOSED)
             else -> null
         }
     }
 
+    /** Keeps the time of a break's first sign: ICE and the peer connection both report it, and then its failure. */
+    private fun follow(state: String) {
+        when (state) {
+            "CONNECTED", "COMPLETED" -> { brokenAt = null; failing = false }
+            "DISCONNECTED", "FAILED" -> if (brokenAt == null) brokenAt = now()
+        }
+    }
+
+    /** How much longer a break may still be the TV closing the mirror. */
+    private fun noticeWait(): Long = brokenAt?.let { it + NOTICE_WAIT_MS - now() } ?: NOTICE_WAIT_MS
+
+    private fun fail(): Step? {
+        if (failing) return null
+        failing = true
+        val left = noticeWait()
+        return if (left > 0) Step.Wait(left) else lost()
+    }
+
+    /** The wait of [Step.Wait] is over and the TV said nothing. Null when the link is back or already ended. */
+    fun lost(): Step? = if (failing && stage != Stage.ENDED) end(LINK_LOST) else null
+
     /**
      * The TV's state no longer has this mirror. Someone ended it there, unless the phone was out of
-     * reach: then the TV gave it up because nothing arrived.
+     * reach: then the TV gave it up because nothing arrived. The TV closes the video link before its
+     * state says so, so a break that has only just begun is part of that.
      */
     fun gone(how: MirrorPresence.Gone): Step? {
         if (stage == Stage.ENDED) return null
         log("the TV no longer shows the mirror")
-        return end(if (broken || how == MirrorPresence.Gone.WHILE_AWAY) LINK_LOST else TV_CLOSED)
+        return end(if (noticeWait() <= 0 || how == MirrorPresence.Gone.WHILE_AWAY) LINK_LOST else TV_CLOSED)
     }
 
     /** Why a link that is still not connected after the wait failed, from how far it got. */
@@ -151,6 +180,12 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     }
 
     companion object {
+        /**
+         * How long after the video link broke the TV's notice still means that the TV closed it. It is
+         * 6 to 41 ms in practice, and a TV gives its own cleanup in between at most 5 s. One that gave
+         * the phone up because nothing arrived says so much later (about 30 s).
+         */
+        const val NOTICE_WAIT_MS = 6_000L
         const val NO_CODEC = "This phone couldn’t offer a video format the TV can show."
         const val SOCKET_LOST = "Lost the connection to the TV. Mirroring stopped."
         const val PREPARE_FAILED = "Couldn’t prepare the video link."
