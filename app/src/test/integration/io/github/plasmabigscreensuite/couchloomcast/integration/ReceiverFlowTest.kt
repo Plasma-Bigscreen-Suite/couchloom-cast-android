@@ -40,6 +40,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
@@ -57,7 +58,8 @@ class ReceiverFlowTest {
         override fun describe(item: SharedItem) = SourceMeta("clip.mp4", file.size.toLong(), "video/mp4")
         override fun open(item: SharedItem) = ByteArrayInputStream(file)
     }
-    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) }
+    private val notes = CopyOnWriteArrayList<String>()
+    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) { notes += it } }
 
     @After fun end() { scope.cancel(); main.close(); tv.close() }
 
@@ -172,6 +174,52 @@ class ReceiverFlowTest {
         eventually("the setting") { ui.settings.mirrorProfile == "high" }
     }
 
+    private fun mirror() = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }
+
+    private fun playsSound() { tv.mirrorCapabilities = buildJsonObject { put("audio", true) } }
+
+    /** The connection the phone kept from its last request is dead, which it finds out only by using it. */
+    @Test fun aMirrorStartsOverAConnectionThatDiedUnnoticed() {
+        playsSound()
+        trusted()
+        // Everything asked at the start is answered: one connection is left, and it is idle.
+        eventually("the history") { ui.history.loaded }
+        tv.hangsUpAfter = "/api/v1/info"
+        val session = mirror()
+        assertEquals("$notes", "m-1", session?.id)
+        assertTrue(session!!.plan.audio)
+        assertEquals("the lost request never reached the TV", 1, tv.mirrorRequests.size)
+        assertTrue("$notes", notes.single().startsWith("POST mirror: ") && notes.single().endsWith("on a kept connection; trying once more"))
+    }
+
+    @Test fun aMirrorRequestLostOnTheWayIsSentOnceMore() {
+        playsSound()
+        trusted()
+        tv.mirrorsCut.set(1)
+        assertEquals("m-1", mirror()?.id)
+        assertEquals(listOf("m-1"), tv.mirrorIds)
+        // Lost twice: the person hears it, there is no third try.
+        val before = tv.log.count { it == "POST /api/v1/mirror" }
+        tv.mirrorsCut.set(5)
+        notes.clear()
+        assertEquals(null, mirror())
+        assertEquals(2, tv.log.count { it == "POST /api/v1/mirror" } - before)
+        assertEquals(notes.toString(), 2, notes.size)
+        assertTrue("no address in ${notes}", notes.none { tv.host in it || "${tv.port}" in it })
+        assertEquals(listOf("m-1"), tv.mirrorIds)
+    }
+
+    /** The TV did start the mirror: asking again with the same command gets that one, never a second. */
+    @Test fun aLostAnswerNeverMakesASecondMirror() {
+        playsSound()
+        trusted()
+        tv.mirrorAnswersCut.set(1)
+        val session = mirror()
+        assertEquals(2, tv.mirrorRequests.size)
+        assertEquals(1, tv.mirrorRequests.map { it["command_id"] }.distinct().size)
+        assertEquals(listOf(session?.id), tv.mirrorIds)
+    }
+
     @Test fun mirrorsToTheReleasedReceiverWithNothingItWouldRefuse() {
         trusted()
         val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }
@@ -204,6 +252,7 @@ class ReceiverFlowTest {
 
     @Test fun aMirrorIsFollowedInTheTvsState() {
         trusted()
+        onMain { c.acquire("mirror") }  // as the mirror's service does
         val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
         val gone = CoroutineScope(main).async { c.mirrorGone(id).first() }
         tv.showMirror(id)
@@ -219,6 +268,7 @@ class ReceiverFlowTest {
 
     @Test fun aMirrorThatEndedWhileThePhoneWasAwayIsNoticedOnReturn() {
         trusted()
+        onMain { c.acquire("mirror") }  // as the mirror's service does
         val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
         val gone = CoroutineScope(main).async { c.mirrorGone(id).first() }
         tv.showMirror(id)

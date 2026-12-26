@@ -1,15 +1,25 @@
 package io.github.plasmabigscreensuite.couchloomcast.net
 
+import org.junit.Assert.assertFalse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import java.net.SocketTimeoutException
+import java.net.InetAddress
+import java.net.ServerSocket
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -21,6 +31,8 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
+import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -32,8 +44,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Every call's method, path and body against a local pinned TLS server, the error mapping, and the events socket. */
 class CastApiTest {
@@ -46,6 +63,8 @@ class CastApiTest {
     @Before fun up() {
         server = MockWebServer()
         server.useHttps(HandshakeCertificates.Builder().heldCertificate(held).build().sslSocketFactory())
+        // The receiver's HTTP server speaks HTTP/1.1 only.
+        server.protocols = listOf(Protocol.HTTP_1_1)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = request.body?.utf8().orEmpty()
@@ -72,6 +91,25 @@ class CastApiTest {
         assertEquals(documented("mirror-start.json"), sent())
         assertTrue(api().mirrorStart("0123456789abcdef", MirrorOptions("balanced", audio = true)).audio)
         assertEquals(documented("mirror-start-sound.json"), sent())
+    }
+
+    /** The app calls from the main thread, where Android allows no waiting on the network. */
+    @Test fun anAnswerThatArrivesSlowlyNeverHoldsTheCallingThread() {
+        answer = { ok(response("info.json")).newBuilder().bodyDelay(1_500, TimeUnit.MILLISECONDS).build() }
+        val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val longest = main.use {
+            runBlocking(it) {
+                var last = System.nanoTime()
+                var longest = 0L
+                fun tick() { val now = System.nanoTime(); longest = maxOf(longest, now - last); last = now }
+                val ticks = launch { while (true) { delay(20); tick() } }
+                assertEquals("Living Room TV", api().info().name)
+                tick()
+                ticks.cancel()
+                TimeUnit.NANOSECONDS.toMillis(longest)
+            }
+        }
+        assertTrue("the thread was held for $longest ms", longest < 1_000)
     }
 
     @Test fun everyCallUsesItsDocumentedRoute() = runBlocking {
@@ -198,9 +236,175 @@ class CastApiTest {
         assertTrue(call.isCancelled)
     }
 
+    // ---- a broken connection ----------------------------------------------------------------------------
+
+    private val cut = SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)
+    private val log = CopyOnWriteArrayList<String>()
+    private fun logging() = CastApi(Endpoint(server.hostName, server.port, pin, "tok")) { log += it }
+
+    /** The next [n] requests get no answer: their connection breaks instead. */
+    private fun cutNext(n: Int, then: (RecordedRequest) -> MockResponse) {
+        val left = AtomicInteger(n)
+        answer = { if (left.getAndDecrement() > 0) MockResponse.Builder().onResponseStart(cut).build() else then(it) }
+    }
+
+    private fun sent() = generateSequence { requests.poll() }.toList()
+
+    private val command = CommandBody("c-1", "tv", "pv", 0, "queue", "vacuumtube", null)
+    private val input = buildJsonObject { put("kind", "url"); put("url", "https://youtu.be/x") }
+
+    /** Asked twice, these change nothing or, with their command id, are the same command to every released TV. */
+    private val repeatable: List<Pair<String, suspend (ReceiverApi) -> Any?>> = listOf(
+        "info.json" to { it.info() }, "snapshot" to { it.state() }, "resolve.json" to { it.resolve(input) },
+        "history.json" to { it.history() }, "immich-albums.json" to { it.immichAlbums() }, "immich-album.json" to { it.immichAlbum("al") },
+        "command" to { it.command(command) }, "command" to { it.commandStatus("c-1") }, "mirror-started.json" to { it.mirrorStart("c-2") },
+    )
+
+    @Test fun whatIsSafeToRepeatIsAskedOnceMoreWhenItsConnectionBreaks() = runBlocking {
+        for ((fixture, request) in repeatable) {
+            cutNext(1) { 
+                ok(when (fixture) { "command" -> """{"command_id":"c-1","status":"queued"}"""; "snapshot" -> snapshotText; else -> response(fixture) })
+             }
+            log.clear()
+            request(logging())
+            val asked = sent()
+            assertEquals(asked.toString(), 2, asked.size)
+            assertEquals("the same request", asked[0], asked[1])
+            val label = asked[0].substringBefore(' ') + " " + asked[0].substringAfter("/api/v1/").substringBefore(' ').substringBefore('/')
+            assertTrue("$log", Regex("$label: \\S+ after \\d+ ms on a new connection; trying once more").matches(log.single()))
+        }
+    }
+
+    @Test fun aSecondBreakIsTheEndAndTheLogHoldsNoAddressOrId() = runBlocking {
+        cutNext(9) { ok("{}") }
+        assertTrue(runCatching { logging().commandStatus("c-secret") }.exceptionOrNull() is IOException)
+        assertEquals(2, sent().size)
+        assertEquals("$log", 2, log.size)
+        assertTrue("$log", log[1].startsWith("GET commands: ") && log[1].endsWith("on a new connection"))
+        assertTrue("$log", log.none { server.hostName in it || "${server.port}" in it || "c-secret" in it || "tok" in it })
+    }
+
+    /** A key pressed twice, an item skipped twice: the TV can't tell a repeat, so the person decides. */
+    @Test fun whatTheTvWouldDoTwiceIsSentOnce() = runBlocking {
+        val once: List<suspend (ReceiverApi) -> Any?> = listOf(
+            { it.control("c-3", "next", "i-1", null) }, { it.remoteKey("up") }, { it.remoteText("a") }, { it.power(true) },
+            { it.photos("next", null, null) }, { it.queueMove("i-1", null, 1) }, { it.queueRemove("i-1") }, { it.queueRetry("i-1") },
+            { it.commandCancel("c-1") }, { it.commandToQueue("c-1") }, { it.commandShow("c-1") }, { it.transferCreate("a", 1, "b") },
+            { it.pairStart(PairStartBody("Phone", code = "7KQ4MXD2", clientNonce = "n")) }, { it.mirrorStop("m-1") }, { it.historyClear() },
+        )
+        for (request in once) {
+            cutNext(1) { ok("{}") }
+            log.clear()
+            assertTrue(runCatching { request(logging()) }.exceptionOrNull() is IOException)
+            assertEquals(1, sent().size)
+            assertTrue("$log", log.single().endsWith("on a new connection"))
+        }
+    }
+
+    @Test fun theTvsOwnAnswerIsNeverAskedForTwice() = runBlocking {
+        answer = { ok("""{"ok":false,"error":{"code":"conflict","message":"busy"}}""", 409) }
+        assertEquals("conflict", (runCatching { logging().mirrorStart("c-1") }.exceptionOrNull() as ApiException).code)
+        assertTrue("$log", log.single().startsWith("POST mirror: conflict 409 after "))
+        // A refused key press is the person's to see, not the log's.
+        runCatching { logging().remoteKey("up") }
+        assertEquals(1, log.size)
+        answer = { ok("<html>") }
+        assertTrue(runCatching { logging().info() }.exceptionOrNull() is UnreadableAnswerException)
+        assertEquals(3, sent().size)
+    }
+
+    /** Two connections kept from earlier requests, both dead without the phone knowing. */
+    private suspend fun CastApi.keepTwoDeadConnections() = coroutineScope {
+        val both = CountDownLatch(2)
+        answer = { both.countDown(); both.await(5, TimeUnit.SECONDS); ok(response("info.json")).newBuilder().onResponseEnd(cut).build() }
+        listOf(async { info() }, async { info() }).forEach { it.await() }
+        sent()
+        delay(100) // the closing reaches the phone, which doesn't look
+    }
+
+    @Test fun theSecondTryNeverMeetsAnotherDeadConnection() = runBlocking {
+        val a = logging()
+        a.keepTwoDeadConnections()
+        answer = { ok(response("resolve.json")) }
+        assertEquals("pv-4794144a19994e9e9dce", a.resolve(input).previewId)
+        assertEquals("the TV saw one request", 1, sent().size)
+        assertTrue("$log", log.single().endsWith("on a kept connection; trying once more"))
+    }
+
+    /** The answer began and broke off: the kept connections are dropped then as well. */
+    @Test fun anAnswerThatBreaksOffDropsTheKeptConnectionsToo() = runBlocking {
+        val a = logging()
+        // Both are open at once; the first closes behind its answer, unnoticed, the second in the middle of it.
+        val both = CountDownLatch(2)
+        answer = { r ->
+            both.countDown(); both.await(5, TimeUnit.SECONDS)
+            val whole = ok(response("info.json")).newBuilder()
+            if (r.method == "GET") whole.onResponseEnd(cut).build()
+            else { Thread.sleep(300); whole.onResponseBody(cut).build() }
+        }
+        val kept = async { a.info() }
+        val broken = async { runCatching { a.remoteKey("up") }.exceptionOrNull() }
+        kept.await()
+        assertTrue("${broken.await()}", broken.await() is IOException)
+        sent()
+        answer = { ok("{}") }
+        a.remoteKey("down")
+        assertEquals("at the first try", 1, sent().size)
+    }
+
+    /** When the events socket breaks, the connections next to it are no better: the next request opens its own. */
+    @Test fun aBrokenEventsSocketTakesTheKeptConnectionsWithIt() = runBlocking {
+        val a = logging()
+        a.keepTwoDeadConnections()
+        answer = { ok("{}") }
+        val closed = withTimeout(10_000) { a.events().first() } as StreamMessage.Closed
+        assertTrue(closed.failure is IOException)
+        a.remoteKey("up")
+        assertEquals("at the first try", 1, sent().count { it.startsWith("POST /api/v1/remote") })
+        assertTrue("$log", log.isEmpty())
+    }
+
+    /** Really 11 seconds: a connection nobody used for 10 is not trusted with the next request. */
+    @Test fun aConnectionIsNotKeptForLong() = runBlocking {
+        val connections = CopyOnWriteArrayList<Int>()
+        answer = { connections += it.connectionIndex; ok(response("info.json")) }
+        val a = logging()
+        a.info(); a.info()
+        delay(11_000)
+        a.info()
+        assertEquals("used again at once", connections[0], connections[1])
+        assertTrue("$connections", connections[2] != connections[1])
+    }
+
+    @Test fun givingUpBeforeTheSecondTryEndsIt() = runBlocking {
+        cutNext(1) { ok(response("info.json")) }
+        val call = async { logging().info() }
+        withTimeout(5_000) { while (log.isEmpty()) delay(5) }
+        call.cancel()
+        delay(1_000)
+        assertEquals(1, sent().size)
+        assertEquals("$log", 1, log.size)
+    }
+
     // ---- events socket ----------------------------------------------------------------------------------
 
     /** Upgrades /api/v1/events and plays [script] against the phone's socket. */
+    /** Otherwise it could still reach the TV later, as a second connection nobody uses. */
+    @Test fun leavingATryToConnectEndsIt() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
+            val scope = CoroutineScope(Dispatchers.IO)
+            val job = scope.launch { CastApi(Endpoint("127.0.0.1", silent.localPort, pin, "tok")).events().collect {} }
+            silent.soTimeout = 10_000
+            silent.accept().use { tv ->
+                tv.soTimeout = 5_000
+                assertTrue("it began to talk", tv.getInputStream().read() >= 0)
+                job.cancel()
+                val end = runCatching { while (tv.getInputStream().read() >= 0) Unit }.exceptionOrNull()
+                assertFalse("still open: $end", end is SocketTimeoutException)
+            }
+        }
+    }
+
     private fun socket(script: (WebSocket) -> Unit) {
         answer = { r ->
             requests += "auth ${r.headers["Authorization"]}"

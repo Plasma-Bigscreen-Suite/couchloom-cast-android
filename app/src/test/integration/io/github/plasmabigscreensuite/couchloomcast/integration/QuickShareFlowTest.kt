@@ -5,6 +5,7 @@ import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.QuickShareUi
 import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
+import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.QuickShare
 import io.github.plasmabigscreensuite.couchloomcast.core.ShareInput
@@ -38,6 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
@@ -54,7 +56,8 @@ class QuickShareFlowTest {
         override fun describe(item: SharedItem) = SourceMeta("clip.mp4", 0, "video/mp4")
         override fun open(item: SharedItem) = ByteArrayInputStream(ByteArray(0))
     }
-    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) }
+    private val notes = CopyOnWriteArrayList<String>()
+    private val c = AppController(scope, store, Settings(MemoryPrefs()), reader, { "Alex’s Pixel" }) { e, seen -> CastApi(e, seen) { notes += it } }
     private val ui get() = c.ui.value
     private val q get() = ui.quick!!
 
@@ -155,6 +158,29 @@ class QuickShareFlowTest {
         assertEquals(1, posted)
     }
 
+    /** The connection kept from the last request is dead, which the phone finds out only by using it. */
+    @Test fun aShareOverAConnectionThatDiedUnnoticedStillOpens() {
+        tv.hangsUpAfter = "/api/v1/history"
+        onMain { c.acquire("app"); c.selectTv(tv.tvId) }
+        eventually("the history") { ui.connection == Connection.Online && ui.history.loaded }
+        share("https://youtu.be/ALPINELIGHT?si=Qw3rTy&t=734")
+        eventually("the confirmation") { ui.quick?.phase == QuickShareUi.Phase.SENT || ui.quick?.phase == QuickShareUi.Phase.OFFLINE }
+        assertEquals("$notes", QuickShareUi.Phase.SENT, q.phase)
+        assertTrue("$notes", notes.single().let { it.startsWith("POST resolve: ") && it.endsWith("on a kept connection; trying once more") })
+        assertEquals("the lost request never reached the TV", 1, tv.log.count { it == "POST /api/v1/resolve" })
+        assertEquals(1, posted)
+    }
+
+    /** The TV took the cast and its answer was lost: asked again with the same id, it says what it did and casts nothing twice. */
+    @Test fun anAnswerLostOnceIsAskedForAgainWithTheSameCommand() {
+        tv.commandAnswersCut.set(1)
+        share("https://youtu.be/ALPINELIGHT?si=Qw3rTy&t=734")
+        eventually("the confirmation") { ui.quick?.phase == QuickShareUi.Phase.SENT }
+        assertEquals(OutgoingCommand.Phase.CONFIRMED, ui.commands.single().phase)
+        assertEquals(2, posted)
+        assertEquals("the TV has it once", listOf(q.commandId), tv.commandIds)
+    }
+
     // ---- what the TV reports after it took the cast ---------------------------------------------------------
 
     private val imdb = "https://www.imdb.com/title/tt0111161/?ref_=ext_shr_lnk"
@@ -201,7 +227,7 @@ class QuickShareFlowTest {
         assertEquals(1, posted)
     }
 
-    @Test fun aLostAnswerIsFoundOnTheTvAndNotSentAgain() {
+    @Test fun anAnswerLostTwiceIsFoundOnTheTvAndNotSentAgain() {
         tv.linkDown = true
         shareToSlowTv()
         eventually("the lost answer") { ui.quickStage != null && ui.quickStage != CastStage.SENDING }
@@ -211,7 +237,7 @@ class QuickShareFlowTest {
         tv.report(id, "playing")
         stage(CastStage.PLAYING)
         assertEquals("the TV has it once", listOf(id), tv.commandIds)
-        assertEquals(1, posted)
+        assertEquals("the first try and its one repeat, nothing after the link is back", 2, posted)
     }
 
     @Test fun aCastTheTvNeverGotGoesOutAgainUnderItsId() {

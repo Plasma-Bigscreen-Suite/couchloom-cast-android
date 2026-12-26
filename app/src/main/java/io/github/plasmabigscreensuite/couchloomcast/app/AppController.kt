@@ -101,6 +101,11 @@ class AppController(
     private var api: ReceiverApi? = null
     /** Who needs the connection now. Named, not counted: nobody can let go of another's hold, or of its own twice. */
     private val holders = mutableSetOf<Any>()
+    /**
+     * The last holder let go since the connection was last begun. Android cuts the network of an app without a
+     * visible screen or a running service after some seconds, so a try from before says nothing about now.
+     */
+    private var leftSince = false
     private var idleJob: Job? = null
     private var pairJob: Job? = null
     private var pairApi: ReceiverApi? = null
@@ -117,12 +122,13 @@ class AppController(
     fun acquire(holder: Any) {
         holders += holder
         idleJob?.cancel()
-        if (socketJob?.isActive != true) connect()
+        if (socketJob?.isActive != true || (leftSince && _ui.value.connection != Connection.Online)) retryConnection()
     }
 
     /** Without a hold of [holder]'s this does nothing. */
     fun release(holder: Any) {
         if (holders.remove(holder) && holders.isEmpty()) {
+            leftSince = true
             idleJob?.cancel()
             idleJob = scope.launch { delay(15_000); if (holders.isEmpty()) disconnect() }
         }
@@ -158,6 +164,7 @@ class AppController(
     }
 
     private fun connect() {
+        leftSince = false
         val tv = _ui.value.activeTv ?: run { _ui.update { it.copy(connection = Connection.None) }; return }
         if (tv.identityChanged) { _ui.update { it.copy(connection = Connection.IdentityChanged) }; return }
         if (tv.revoked) { _ui.update { it.copy(connection = Connection.Revoked) }; return }
@@ -167,7 +174,7 @@ class AppController(
         socketJob?.cancel()
         socketJob = scope.launch {
             var backoff = 1_000L
-            // Ends only by cancellation (disconnect, revocation or a changed identity).
+            // Ends by cancellation (disconnect, revocation or a changed identity), or when nobody needs it any more.
             while (true) {
                 _ui.update { it.copy(connection = Connection.Connecting) }
                 var closedReason = "The TV didn’t answer."
@@ -182,7 +189,9 @@ class AppController(
                 }
                 markInFlightUncertain()
                 _ui.update { it.copy(connection = Connection.Offline(closedReason)) }
-                delay(backoff); backoff = (backoff * 2).coerceAtMost(30_000)
+                delay(backoff)
+                if (holders.isEmpty()) return@launch
+                backoff = (backoff * 2).coerceAtMost(30_000)
             }
         }
     }
@@ -443,7 +452,11 @@ class AppController(
         _ui.value.command(cmd.commandId)?.takeIf { it.unconfirmed }?.let { lookUp(it, _ui.value.activeTvId, a) }
         val out = _ui.value.command(cmd.commandId)!!
         val taken = out.phase == OutgoingCommand.Phase.CONFIRMED
-        _ui.update { s -> s.copy(preview = if (taken) null else s.preview?.copy(sending = false), pendingShare = if (taken) null else s.pendingShare) }
+        _ui.update { s ->
+            // An event may have confirmed it earlier, and the person opened the next one meanwhile: that one stays.
+            if (s.preview != null && s.preview.commandId != cmd.commandId) return@update s
+            s.copy(preview = if (taken) null else s.preview?.copy(sending = false), pendingShare = if (taken) null else s.pendingShare)
+        }
         follow(cmd.commandId)
         return out
     }
@@ -508,12 +521,18 @@ class AppController(
         _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.CONNECTING, share, shortcutTvId, tv.tvId, tv.name)) }
         when {
             u.activeTvId != tv.tvId -> selectTv(tv.tvId)
-            // Between two tries to reconnect: try now instead of waiting.
-            socketJob?.isActive != true || u.connection is Connection.Offline -> retryConnection()
+            // Never wait for the next try, or for one from before the share: Android may have cut the app off since.
+            u.connection != Connection.Online -> retryConnection()
         }
+        val wasOnline = u.activeTvId == tv.tvId && u.connection == Connection.Online
         quickJob = scope.launch {
             val preview = PreviewUi(tvId = tv.tvId, tvName = tv.name, link = share.chosen, commandId = CommandIds.new())
-            val settled = withTimeoutOrNull(QUICK_CONNECT_MS) { _ui.first { it.connection != Connection.Connecting && it.connection != Connection.None } }
+            val settled = withTimeoutOrNull(QUICK_CONNECT_MS) {
+                suspend fun settle() = _ui.first { it.connection != Connection.Connecting && it.connection != Connection.None }
+                val first = settle()
+                // It counted as connected until now, so nothing was tried for this share yet.
+                if (wasOnline && first.connection is Connection.Offline) { retryConnection(); settle() } else first
+            }
             when (settled?.connection) {
                 Connection.Online -> {}
                 Connection.IdentityChanged, Connection.Revoked -> {
@@ -899,17 +918,23 @@ class AppController(
      * Asks the TV for a mirror session with the chosen quality; [audio] asks it to play the phone's
      * sound too. Null: there is no session, and [refused] got the reason when the TV gave one the
      * person can act on. The TV is asked first what it can do: a receiver from before
-     * `capabilities.mirror` refuses a request that says more than the command id.
+     * `capabilities.mirror` refuses a request that says more than the command id. [note] gets, for
+     * the log, that there was no TV to ask; the client logs what failed on the way.
      */
-    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false, refused: (String) -> Unit = {}): MirrorSession? {
-        val a = api ?: return null
+    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false, note: (String) -> Unit = {}, refused: (String) -> Unit = {}): MirrorSession? {
+        val a = api ?: run { note("mirror request: no TV to ask"); return null }
         val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
-        return runCatching {
+        return try {
             val tv = mirrorCapabilities(a)
             val withAudio = audio && tv?.audio == true
             val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
             MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
-        }.onFailure { e -> mirrorRefusal(e)?.let(refused) }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mirrorRefusal(e)?.let(refused)
+            null
+        }
     }
 
     /** Why the TV turned a mirror request down, for people. Null: nothing more is known than that it didn't start. */
@@ -944,7 +969,7 @@ class AppController(
     /** What the TV says it can do while mirroring; what it says about sound is kept. Null: an older receiver, or no answer. */
     private suspend fun mirrorCapabilities(a: ReceiverApi): MirrorCapabilities? {
         val tvId = _ui.value.activeTvId
-        val info = runCatching { a.info() }.getOrNull() ?: return null
+        val info = try { a.info() } catch (e: CancellationException) { throw e } catch (e: Exception) { return null }
         val tv = info.capabilities.mirror
         _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(tvId = tvId, tvPlays = tv?.audio == true)) }
         return tv

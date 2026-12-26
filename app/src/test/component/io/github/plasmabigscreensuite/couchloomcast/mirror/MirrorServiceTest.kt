@@ -28,6 +28,7 @@ import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.projection
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
 import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -46,6 +47,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import java.time.Duration
 
 /** Shared steps: the consent intent, the service started with it, and what it shows. */
@@ -507,6 +509,22 @@ class MirrorServiceTest : MirrorServiceBase() {
             assertTrue(shadowOf(c.get()).isStoppedBySelf)
         }
         assertEquals(0, app.transport.created)
+        assertFalse(app.api.called("mirrorStop"))
+    }
+
+    private fun logged() = ShadowLog.getLogsForTag("CouchloomMirror").map { it.msg }
+
+    @Test fun aStartWithoutATvToAskIsLogged() {
+        launch()
+        assertTrue(logged().toString(), "mirror request: no TV to ask" in logged())
+    }
+
+    /** The service ended while the TV was still deciding: that is no failure of the request. */
+    @Test fun aRequestGivenUpIsNoFailure() {
+        app.pair()
+        app.api.onMirrorStart = { throw CancellationException("the service ended") }
+        launch()
+        assertFalse(ui.mirror.phase == MirrorUi.Phase.FAILED)
         assertFalse(app.api.called("mirrorStop"))
     }
 

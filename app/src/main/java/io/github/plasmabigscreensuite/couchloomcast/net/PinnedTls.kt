@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.net
 
 import android.annotation.SuppressLint
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
+import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import java.security.SecureRandom
@@ -49,6 +50,8 @@ object PinnedClients {
             .readTimeout(35, TimeUnit.SECONDS) // pairing long poll is ≤25 s
             .writeTimeout(30, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
+            // OkHttp itself checks a connection only before a request that isn't a GET and after 10 s unused: older ones go.
+            .connectionPool(ConnectionPool(5, 10, TimeUnit.SECONDS))
             .retryOnConnectionFailure(false) // retries are explicit and carry the same command_id
             .followRedirects(false)
             .followSslRedirects(false)
@@ -64,3 +67,9 @@ object PinnedClients {
             .build()
     }
 }
+
+/**
+ * After one connection broke (the phone slept, the Wi-Fi changed) the unused ones next to it are likely dead
+ * too: the next request opens its own. Closing them talks to the network, so never on the main thread.
+ */
+internal fun OkHttpClient.dropKeptConnections() = connectionPool.evictAll()

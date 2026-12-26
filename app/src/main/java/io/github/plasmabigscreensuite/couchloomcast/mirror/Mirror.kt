@@ -125,7 +125,7 @@ class MirrorService : Service() {
         scope.launch {
             val sound = MirrorAudioSession(controller, app.newMirrorAudio(this@MirrorService) { audio?.failed() }, scope).also { audio = it }
             var refusal = "The TV couldn’t start mirroring. Nothing was captured."
-            val session = sound.create(app.encoders) { refusal = it }
+            val session = sound.create(app.encoders, note = { Log.w(TAG, it) }) { refusal = it }
             // Stopped while the TV was answering: it must not wait for a phone that is gone.
             if (stopped) {
                 sound.stop()
