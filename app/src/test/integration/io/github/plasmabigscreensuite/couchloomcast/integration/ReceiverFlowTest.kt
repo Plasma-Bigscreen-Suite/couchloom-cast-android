@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.integration
 
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonArray
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPresence
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
 import io.github.plasmabigscreensuite.couchloomcast.core.EncoderAbility
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
@@ -199,6 +200,34 @@ class ReceiverFlowTest {
         onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
         eventually("the TV's numbers") { ui.mirror.tvStats?.video?.presentedFps == 29.8 }
         assertEquals(null, ui.mirror.tvStats!!.video!!.jitter)
+    }
+
+    @Test fun aMirrorIsFollowedInTheTvsState() {
+        trusted()
+        val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
+        val gone = CoroutineScope(main).async { c.mirrorGone(id).first() }
+        tv.showMirror(id)
+        eventually("the TV's mirror") { ui.snapshot!!.mirror?.mirrorId == id }
+        // The control connection breaks; the TV keeps the mirror and the phone takes it over.
+        tv.dropSockets()
+        eventually("the break") { ui.connection is Connection.Offline }
+        eventually("the way back") { ui.connection == Connection.Online }
+        assertEquals("still mirrored", false, gone.isCompleted)
+        tv.showMirror(null)
+        assertEquals(MirrorPresence.Gone.WHILE_CONNECTED, runBlocking { withTimeout(15_000) { gone.await() } })
+    }
+
+    @Test fun aMirrorThatEndedWhileThePhoneWasAwayIsNoticedOnReturn() {
+        trusted()
+        val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
+        val gone = CoroutineScope(main).async { c.mirrorGone(id).first() }
+        tv.showMirror(id)
+        eventually("the TV's mirror") { ui.snapshot!!.mirror?.mirrorId == id }
+        tv.linkDown = true
+        tv.showMirror(null)
+        tv.linkDown = false
+        tv.dropSockets()
+        assertEquals(MirrorPresence.Gone.WHILE_AWAY, runBlocking { withTimeout(15_000) { gone.await() } })
     }
 
     @Test fun aSignedOutRequestIsRefusedAndMeansRemoved() {

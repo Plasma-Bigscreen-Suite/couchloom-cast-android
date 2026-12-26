@@ -91,6 +91,8 @@ class MirrorService : Service() {
     private var link: MirrorLink? = null
     private var mirrorId: String? = null
     private var signalJob: Job? = null
+    private var goneJob: Job? = null
+    private var lostJob: Job? = null
     private var plan: MirrorPlan? = null
     private var rate: MirrorRateControl? = null
     /** The size of what is shared, before it is made to fit [plan]. */
@@ -138,13 +140,15 @@ class MirrorService : Service() {
             val p = session.plan.also { plan = it }
             rate = MirrorRateControl(p.floorKbps, p.longEdge)
             Log.i(TAG, "$id: $p")
-            val l = MirrorLink(send = { payload -> controller.sendMirrorSignal(id, payload) }) { Log.i(TAG, "$id: $it") }
+            val l = MirrorLink(send = { payload -> controller.sendMirrorSignal(id, payload) }, now = SystemClock::elapsedRealtime) { Log.i(TAG, "$id: $it") }
             link = l
             content = displaySize()
             val first = fitted(p).also { size = it }
             val t = app.newMirrorTransport(this@MirrorService, sound).also { transport = it }
             signalJob = controller.mirrorSignals.filter { it["mirror_id"]?.jsonPrimitive?.content == id }
                 .onEach { signal -> l.remote(signal).forEach(::apply) }.launchIn(scope)
+            // The TV ended it, or gave the phone up: nothing is left there to stop, and nobody waits for the video link to fail.
+            goneJob = controller.mirrorGone(id).onEach { how -> mirrorId = null; apply(l.gone(how)) }.launchIn(scope)
             t.start(result, first.first, first.second, p, listener(l, sound))
             // A link that never connects is a failure, not something to keep trying in the background.
             // The TV gives up after 20 s and says why; this wait is a little longer so its reason wins.
@@ -176,6 +180,10 @@ class MirrorService : Service() {
                 wifiLock.acquire()
                 watch()
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
+            }
+            is MirrorLink.Step.Wait -> {
+                lostJob?.cancel()
+                lostJob = scope.launch { delay(step.ms); apply(link?.lost()) }
             }
             is MirrorLink.Step.End -> finish(step.message)
             null -> {}
@@ -261,6 +269,8 @@ class MirrorService : Service() {
         wifiLock.release()
         val controller = (application as CouchloomApplication).controller
         signalJob?.cancel()
+        goneJob?.cancel()
+        lostJob?.cancel()
         watching?.cancel()
         turning?.cancel()
         Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")
