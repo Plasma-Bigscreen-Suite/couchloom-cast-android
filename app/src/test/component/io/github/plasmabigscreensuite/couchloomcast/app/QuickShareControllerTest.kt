@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.app
 
+import io.github.plasmabigscreensuite.couchloomcast.net.UnreadableAnswerException
 import io.github.plasmabigscreensuite.couchloomcast.core.CastProgress
 import io.github.plasmabigscreensuite.couchloomcast.core.CastStage
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
@@ -209,6 +210,36 @@ class QuickShareControllerTest {
     @Test fun aProblemIsSaidOnTheSheet() = runTest {
         h().run { api.fail["resolve"] = { apiError("invalid_request") }; share(netflix); blocked("error invalid_request") }
         h().run { api.onResolve = { resolved("resolve-matched.json").copy(candidates = emptyList()) }; share(netflix); blocked("This TV can’t open that link.") }
+    }
+
+    @Test fun aLinkTheTvCantMatchIsSaidInTheTvsWords() = runTest {
+        val h = h()
+        h.api.onResolve = { WireJson.decodeFromJsonElement(Fixtures.noMatch()) }
+        h.share("https://www.imdb.com/title/tt0560816/")
+        h.blocked(Fixtures.NO_MATCH)
+        // The same answer in the app's own preview: no candidate, so there is nothing to send either.
+        h.c.previewLink(h.tvId, "https://www.imdb.com/title/tt0560816/"); runCurrent()
+        assertNull(h.ui.preview!!.error)
+        assertEquals(Fixtures.NO_MATCH, h.ui.preview!!.resolve!!.problem!!.message)
+        h.c.send("play_now"); runCurrent()
+        assertTrue("nothing was sent", h.commands.isEmpty())
+    }
+
+    @Test fun aCandidateWithoutAPreviewIsNeverSent() = runTest {
+        val h = h()
+        h.api.onResolve = { resolved("resolve-matched.json").copy(previewId = null) }
+        h.share(netflix)
+        h.blocked("This TV can’t open that link.")
+        h.c.send("play_now"); runCurrent()
+        assertTrue("nothing was sent", h.commands.isEmpty())
+        assertFalse(h.ui.preview!!.sending)
+    }
+
+    @Test fun anUnreadableAnswerIsNotCalledSilence() = runTest {
+        val h = h()
+        h.api.fail["resolve"] = { UnreadableAnswerException(IllegalArgumentException()) }
+        h.share(netflix)
+        h.blocked("The TV’s answer couldn’t be read")
     }
 
     private fun H.blocked(why: String) {

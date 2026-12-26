@@ -1,5 +1,6 @@
 package io.github.plasmabigscreensuite.couchloomcast.ui
 
+import kotlinx.serialization.json.jsonObject
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assert
@@ -790,5 +791,27 @@ class AppNavCastTest {
         h.launch(host)
         h.go(Routes.HELP)
         rule.onNodeWithText("Your launcher doesn’t support pinned shortcuts.", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun aLinkTheTvCantMatchSaysWhatTheTvSaid() {
+        h.api.onResolve = { WireJson.decodeFromJsonElement(ResolveResponse.serializer(), Fixtures.noMatch()) }
+        h.launch(host)
+        preview("https://www.imdb.com/title/tt0560816/")
+        rule.onNodeWithText(Fixtures.NO_MATCH).assertIsDisplayed()
+        rule.onNodeWithText("Nothing was sent. What’s playing on Living Room TV keeps playing.").assertIsDisplayed()
+        rule.onNodeWithText("Ask on TV").assertDoesNotExist()
+        rule.onNodeWithText("Try again").assertDoesNotExist()
+        assertTrue("nothing was sent", h.api.calls.none { it.startsWith("command ") })
+    }
+
+    @Test fun whatAnotherDeviceHidesLeavesTheScreensUsable() {
+        h.launch(host)
+        rule.onNodeWithContentDescription("Pause").assertExists()
+        h.push(WireJson.decodeFromJsonElement(Snapshot.serializer(), Fixtures.hidden(WireJson.encodeToJsonElement(Snapshot.serializer(), snap).jsonObject)))
+        rule.onNodeWithContentDescription("Pause").assertDoesNotExist()
+        rule.onNodeWithText("Queue").performClick()
+        rule.onNodeWithText("Private").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Options for Private").performClick()
+        rule.onNodeWithText("Added by someone else").assertExists()
     }
 }

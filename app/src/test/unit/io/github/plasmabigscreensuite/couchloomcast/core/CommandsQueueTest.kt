@@ -193,4 +193,12 @@ class QueueSyncTest {
         assertNull(v.beginMove("coast", "nope"))
         assertNull(v.beginMove("violet", "violet"))
     }
+
+    @Test fun nothingMovesInFrontOfAHiddenItem() {
+        val hidden = QueueItem(private = true)
+        val mine = QueueItem("i-1", media = Media("video"), can = listOf("move"))
+        val q = QueueView(listOf(hidden, mine), 4)
+        assertNull("the TV gave no id to name it by", q.beginMove("i-1", QueueOps.beforeForMoveUp(q.items, "i-1")!!.before))
+        assertEquals(listOf("i-1", ""), QueueView(listOf(mine, hidden), 4).let { it.beginMove("i-1", null)!! }.items.map { it.itemId }.reversed())
+    }
 }
