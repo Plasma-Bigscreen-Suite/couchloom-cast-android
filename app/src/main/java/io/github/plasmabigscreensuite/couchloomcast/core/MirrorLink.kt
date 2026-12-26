@@ -31,6 +31,8 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     private var hostCandidates = 0
     private var skippedCandidates = 0
     private val pendingRemote = mutableListOf<Step.AddCandidate>()
+    /** Nothing gets through at the moment; it may recover. */
+    private var broken = false
 
     /** The local offer is set: send it, then whatever was gathered meanwhile. */
     fun offer(sdp: String): Step? {
@@ -90,6 +92,7 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     fun ice(state: String): Step? {
         if (stage == Stage.ENDED) return null
         log("ICE $state")
+        broken = state == "DISCONNECTED"
         return when (state) {
             "CONNECTED", "COMPLETED" -> { if (stage < Stage.REACHED) stage = Stage.REACHED; null }
             "FAILED" -> end(if (stage >= Stage.CONNECTED) LINK_LOST else noRoute())
@@ -101,6 +104,7 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
     fun connection(state: String): Step? {
         if (stage == Stage.ENDED) return null
         log("connection $state")
+        broken = state == "DISCONNECTED"
         return when (state) {
             "CONNECTED" -> if (stage == Stage.CONNECTED) null else { stage = Stage.CONNECTED; Step.Connected }
             "FAILED" -> end(
@@ -113,6 +117,16 @@ class MirrorLink(private val send: (JsonObject) -> Boolean, private val log: (St
             "CLOSED" -> end(TV_CLOSED)
             else -> null
         }
+    }
+
+    /**
+     * The TV's state no longer has this mirror. Someone ended it there, unless the phone was out of
+     * reach: then the TV gave it up because nothing arrived.
+     */
+    fun gone(how: MirrorPresence.Gone): Step? {
+        if (stage == Stage.ENDED) return null
+        log("the TV no longer shows the mirror")
+        return end(if (broken || how == MirrorPresence.Gone.WHILE_AWAY) LINK_LOST else TV_CLOSED)
     }
 
     /** Why a link that is still not connected after the wait failed, from how far it got. */

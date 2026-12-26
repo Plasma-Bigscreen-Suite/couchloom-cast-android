@@ -11,6 +11,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.Folded
 import io.github.plasmabigscreensuite.couchloomcast.core.LookupOutcome
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorDetails
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPresence
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorSample
 import io.github.plasmabigscreensuite.couchloomcast.core.OutgoingCommand
@@ -51,12 +52,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -944,6 +948,12 @@ class AppController(
         _ui.update { it.copy(mirrorAudio = it.mirrorAudio.copy(included = included, note = note)) }
 
     fun mirrorStopRemote(id: String) = apiCall { it.mirrorStop(id) }
+
+    /** Emits once the TV's state no longer has mirror [id], and how the phone learned it ([MirrorPresence]). */
+    fun mirrorGone(id: String): Flow<MirrorPresence.Gone> {
+        val presence = MirrorPresence(id)
+        return _ui.mapNotNull { presence.update(it.snapshot, it.connection == Connection.Online) }.take(1)
+    }
 
     /** Signalling goes over the authenticated events socket of this same session. */
     fun sendMirrorSignal(mirrorId: String, payload: JsonObject): Boolean {

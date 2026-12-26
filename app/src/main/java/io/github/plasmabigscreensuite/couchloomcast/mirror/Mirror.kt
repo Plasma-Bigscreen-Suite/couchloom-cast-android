@@ -91,6 +91,7 @@ class MirrorService : Service() {
     private var link: MirrorLink? = null
     private var mirrorId: String? = null
     private var signalJob: Job? = null
+    private var goneJob: Job? = null
     private var plan: MirrorPlan? = null
     private var rate: MirrorRateControl? = null
     /** The size of what is shared, before it is made to fit [plan]. */
@@ -134,6 +135,8 @@ class MirrorService : Service() {
             val t = app.newMirrorTransport(this@MirrorService, sound).also { transport = it }
             signalJob = controller.mirrorSignals.filter { it["mirror_id"]?.jsonPrimitive?.content == id }
                 .onEach { signal -> l.remote(signal).forEach(::apply) }.launchIn(scope)
+            // The TV ended it, or gave the phone up: nothing is left there to stop, and nobody waits for the video link to fail.
+            goneJob = controller.mirrorGone(id).onEach { how -> mirrorId = null; apply(l.gone(how)) }.launchIn(scope)
             t.start(result, first.first, first.second, p, listener(l, sound))
             // A link that never connects is a failure, not something to keep trying in the background.
             // The TV gives up after 20 s and says why; this wait is a little longer so its reason wins.
@@ -248,6 +251,7 @@ class MirrorService : Service() {
         stopped = true
         val controller = (application as CouchloomApplication).controller
         signalJob?.cancel()
+        goneJob?.cancel()
         watching?.cancel()
         turning?.cancel()
         Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")

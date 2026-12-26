@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.core
 
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink.Stage
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink.Step
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPresence.Gone
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -143,5 +144,46 @@ class MirrorLinkTest {
         const val HOST = "candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"
         const val SRFLX = "candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 192.168.1.30 rport 50000"
         const val TV_HOST = "candidate:9 1 udp 2122260223 192.168.1.20 40000 typ host"
+    }
+
+    @Test fun aMirrorGoneFromTheTvSaysWhoEndedIt() {
+        fun live() = MirrorLink(send = { true }) { logged += it }.also { it.offer(OFFER); it.remote(answer()); it.ice("CONNECTED"); it.connection("CONNECTED") }
+        assertEquals(Step.End(MirrorLink.TV_CLOSED), live().gone(Gone.WHILE_CONNECTED))
+        assertTrue("the TV no longer shows the mirror" in logged)
+        assertEquals("the phone was away", Step.End(MirrorLink.LINK_LOST), live().gone(Gone.WHILE_AWAY))
+        live().let { l -> l.connection("DISCONNECTED"); assertEquals(Step.End(MirrorLink.LINK_LOST), l.gone(Gone.WHILE_CONNECTED)) }
+        // A short gap that is over is no reason.
+        live().let { l -> l.ice("DISCONNECTED"); l.ice("CONNECTED"); assertEquals(Step.End(MirrorLink.TV_CLOSED), l.gone(Gone.WHILE_CONNECTED)); assertNull(l.gone(Gone.WHILE_CONNECTED)) }
+    }
+}
+
+class MirrorPresenceTest {
+    private val before = Fixtures.snapshot("household.json").copy(mirror = null)
+    private fun showing(id: String) = before.copy(mirror = MirrorState(id))
+    private val presence = MirrorPresence("m-1")
+
+    @Test fun onlyAMirrorTheTvHasShownCanBeGone() {
+        assertNull(presence.update(null, true))
+        assertNull(presence.update(before, true))
+        assertNull("another phone's", presence.update(showing("mirror"), true))
+        assertNull(presence.update(before, true))
+        assertNull(presence.update(showing("m-1"), true))
+        assertNull("another TV's state", presence.update(before.copy(tv = TvInfo("tv-2", "Bedroom TV")), true))
+        assertEquals(Gone.WHILE_CONNECTED, presence.update(before, true))
+    }
+
+    @Test fun aBreakProvesNothingUntilTheTvIsHeardAgain() {
+        presence.update(showing("m-1"), true)
+        assertNull("the last state is kept while away", presence.update(showing("m-1"), false))
+        assertNull("the TV held it", presence.update(showing("m-1"), true))
+        assertEquals(Gone.WHILE_CONNECTED, presence.update(before, true))
+    }
+
+    @Test fun aMirrorGoneAfterABreakEndedWhileThePhoneWasAway() {
+        presence.update(showing("m-1"), true)
+        presence.update(showing("m-1"), false)
+        // The new state arrives just before the connection counts as up.
+        assertEquals(Gone.WHILE_AWAY, presence.update(before, false))
+        assertEquals(Gone.WHILE_AWAY, presence.update(before, true))
     }
 }
