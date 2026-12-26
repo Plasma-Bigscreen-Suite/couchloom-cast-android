@@ -79,7 +79,7 @@ class QuickShareFlowTest {
     /** What the share sheet does with an app's share: intake, then quick share. */
     private fun share(text: String) {
         val links = (ShareIntake.evaluate(ShareInput(ShareIntake.ACTION_SEND, "text/plain", text, null, emptyList())) as ShareOutcome.Accepted).share
-        onMain { c.acquire(); c.quickShare(links as PendingShare.Links, null) }
+        onMain { c.acquire("app"); c.quickShare(links as PendingShare.Links, null) }
     }
 
     private val posted get() = tv.log.count { it == "POST /api/v1/commands" }
@@ -167,7 +167,7 @@ class QuickShareFlowTest {
         tv.startStatus = "opening"
         val logo = SharedItem("content://com.imdb.mobile/logo.png", "image/png", "imdb_logo.png", 12_000)
         val out = ShareIntake.evaluate(ShareInput(ShareIntake.ACTION_SEND, "image/png", imdb, null, listOf(logo))) as ShareOutcome.Accepted
-        onMain { c.acquire(); c.quickShare(out.share as PendingShare.Links, null) }
+        onMain { c.acquire("app"); c.quickShare(out.share as PendingShare.Links, null) }
     }
 
     @Test fun anImdbShareWithItsLogoIsFollowedUntilItIsOpen() {

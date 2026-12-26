@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 class PlaybackAudioSource(private val context: Context) : MirrorAudioSource {
     private var projection: MediaProjection? = null
     private var ready: AudioRecord? = null
+    /** Every record made. One that [open] handed out is libwebrtc's to release; [dispose] is for those it did not. */
     private val records = mutableListOf<AudioRecord>()
 
     override fun availability(): AudioAvailability = MirrorAudio.availability(
@@ -54,10 +55,18 @@ class PlaybackAudioSource(private val context: Context) : MirrorAudioSource {
     /** The record keeps running while audio is off; the sender drops what it reads. */
     override fun setEnabled(enabled: Boolean) {}
 
+    /**
+     * No record is handed out any more. One libwebrtc has is not touched: its thread reads it
+     * without a lock, and a release between two of its calls ends the app.
+     */
     override fun stop() = synchronized(lock) {
         if (current === this) current = null
         projection = null
+        ready?.release()
         ready = null
+    }
+
+    override fun dispose() = synchronized(lock) {
         records.forEach { it.release() }
         records.clear()
     }

@@ -157,7 +157,6 @@ class RemoteSessionService : MediaSessionService() {
     private var session: MediaSession? = null
     private var player: RemotePlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var holding = false
 
     override fun onCreate() {
         super.onCreate()
@@ -169,7 +168,7 @@ class RemoteSessionService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, p).setSessionActivity(open).setId("couchloom-remote").build()
         setMediaNotificationProvider(PrivacyNotificationProvider(this) { controller.ui.value.settings.lockScreenDetails })
-        controller.acquire(); holding = true
+        controller.acquire(this)
         controller.ui.map { u ->
             val np = u.snapshot?.nowPlaying
             val ok = RemoteSessionPolicy.allowed(np, u.settings.mediaControls, u.settings.privateSession || (u.snapshot?.you?.privateSession == true),
@@ -188,7 +187,7 @@ class RemoteSessionService : MediaSessionService() {
         player?.update(null)
         session?.release(); session = null
         player?.release(); player = null
-        if (holding) { (application as CouchloomApplication).controller.release(); holding = false }
+        (application as CouchloomApplication).controller.release(this)
         stopSelf()
     }
 
@@ -200,7 +199,7 @@ class RemoteSessionService : MediaSessionService() {
     override fun onDestroy() {
         scope.cancel()
         session?.release(); player?.release()
-        if (holding) (application as CouchloomApplication).controller.release()
+        (application as CouchloomApplication).controller.release(this)
         super.onDestroy()
     }
 

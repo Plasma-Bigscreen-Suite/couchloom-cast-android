@@ -89,7 +89,7 @@ class AppNavTest {
         h.launch(host, online = false)
         room("Not connected").assertExists()
         rule.onNodeWithText("Nothing on the TV yet").assertIsDisplayed()
-        h.c.acquire(); rule.waitForIdle()
+        h.c.acquire("app"); rule.waitForIdle()
         room("Connecting…").assertExists()
         h.api.onEvents = defaultEvents
         h.c.retryConnection(); rule.waitForIdle()
