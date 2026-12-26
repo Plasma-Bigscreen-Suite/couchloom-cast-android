@@ -79,7 +79,7 @@ class AppControllerTest {
         init { if (paired) store.add(tvId, "Living Room TV", "192.0.2.10", 8771, pin, "d-1", "tok-1") }
         val c = AppController(scope.backgroundScope, store, settings, reader, { "Alex’s Pixel" }) { e, s -> endpoints += e; seen = s; api }
         val ui get() = c.ui.value
-        fun online() { c.acquire(); scope.runCurrent() }
+        fun online() { c.acquire("app"); scope.runCurrent() }
     }
 
     private fun TestScope.h(api: FakeReceiverApi = FakeReceiverApi(), paired: Boolean = true, reader: SourceReader = Reader()) = H(this, api, paired, reader)
@@ -94,7 +94,7 @@ class AppControllerTest {
         assertEquals(h.api.snapshot.revision, h.ui.queue!!.revision)
         assertTrue(h.ui.history.loaded)
         assertEquals("Alpine Light", h.ui.history.items.single().title)
-        h.c.acquire() // a second holder shares the socket
+        h.c.acquire("another") // a second holder shares the socket
         runCurrent()
         assertEquals(1, h.api.opens)
     }
@@ -124,11 +124,24 @@ class AppControllerTest {
     @Test fun releaseDisconnectsAfterAGracePeriod() = runTest {
         val h = h()
         h.online()
-        h.c.release(); h.c.release() // never below zero
+        h.c.release("app")
         advanceTimeBy(14_000)
         assertEquals(Connection.Online, h.ui.connection)
-        h.c.acquire(); h.c.release() // a new holder inside the grace period restarts it
+        h.c.acquire("another"); h.c.release("another") // a new holder inside the grace period restarts it
         advanceTimeBy(15_001)
+        assertEquals(Connection.None, h.ui.connection)
+    }
+
+    @Test fun nobodyLetsGoOfAnothersHoldOrOfItsOwnTwice() = runTest {
+        val h = h()
+        h.online()
+        h.c.release("stranger"); advanceTimeBy(16_000)
+        assertEquals("the app still holds it", Connection.Online, h.ui.connection)
+        h.c.acquire("mirror"); h.c.acquire("mirror")
+        h.c.release("app"); h.c.release("app"); advanceTimeBy(16_000)
+        assertEquals("the mirror still holds it", Connection.Online, h.ui.connection)
+        h.c.release("mirror"); advanceTimeBy(14_000)
+        h.c.release("mirror"); advanceTimeBy(1_001) // too late to put it off
         assertEquals(Connection.None, h.ui.connection)
     }
 
@@ -268,7 +281,7 @@ class AppControllerTest {
         val sent = WireJson.parseToJsonElement(h.api.socket.sent.single()).jsonObject
         assertEquals("m-1", sent["mirror_id"]!!.jsonPrimitive.content)
         assertEquals("c", sent["candidate"]!!.jsonPrimitive.content)
-        h.c.release(); advanceTimeBy(16_000)
+        h.c.release("app"); advanceTimeBy(16_000)
         assertFalse("no socket, nothing sent", h.c.sendMirrorSignal("m-1", buildJsonObject { }))
     }
 
@@ -501,7 +514,7 @@ class AppControllerTest {
         h.online()
         h.c.moveUp("a"); h.c.moveDown("b"); h.c.moveQueueItem("x", null); runCurrent()
         assertFalse(api.called("queueMove"))
-        h.c.release(); advanceTimeBy(16_000)
+        h.c.release("app"); advanceTimeBy(16_000)
         h.c.moveQueueItem("a", null) // offline: the overlay shows, nothing is sent
         assertTrue(h.ui.queue!!.isPending)
         assertFalse(api.called("queueMove"))

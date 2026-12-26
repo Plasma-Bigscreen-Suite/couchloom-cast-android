@@ -271,12 +271,12 @@ class ShareFromAppsTest {
     }
 
     @Test fun aWarmStartUsesTheOpenConnection() {
-        app.pair(); app.controller.acquire(); idle()
+        app.pair(); app.controller.acquire("app"); idle()
         val opens = app.api.opens
         launch(send("image/png", imdbText, uri("logo.png")))
         opened(imdb)
         assertEquals(opens, app.api.opens)
-        app.controller.release()
+        app.controller.release("app")
     }
 
     // ---- the sheet stays for what follows ---------------------------------------------------------------------------

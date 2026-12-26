@@ -98,7 +98,8 @@ class AppController(
     private var socketJob: Job? = null
     private var socket: WebSocket? = null
     private var api: ReceiverApi? = null
-    private var holders = 0
+    /** Who needs the connection now. Named, not counted: nobody can let go of another's hold, or of its own twice. */
+    private val holders = mutableSetOf<Any>()
     private var idleJob: Job? = null
     private var pairJob: Job? = null
     private var pairApi: ReceiverApi? = null
@@ -111,17 +112,18 @@ class AppController(
 
     // ---- lifecycle: connect only while visible -------------------------------------------------
 
-    fun acquire() {
-        holders++
+    /** [holder] needs the connection until it calls [release]. */
+    fun acquire(holder: Any) {
+        holders += holder
         idleJob?.cancel()
         if (socketJob?.isActive != true) connect()
     }
 
-    fun release() {
-        holders = (holders - 1).coerceAtLeast(0)
-        if (holders == 0) {
+    /** Without a hold of [holder]'s this does nothing. */
+    fun release(holder: Any) {
+        if (holders.remove(holder) && holders.isEmpty()) {
             idleJob?.cancel()
-            idleJob = scope.launch { delay(15_000); if (holders == 0) disconnect() }
+            idleJob = scope.launch { delay(15_000); if (holders.isEmpty()) disconnect() }
         }
     }
 
@@ -135,7 +137,7 @@ class AppController(
         return when {
             u.mirror.phase in setOf(MirrorUi.Phase.AWAITING_CONSENT, MirrorUi.Phase.CONNECTING, MirrorUi.Phase.LIVE) -> "screen mirroring stops"
             u.transfer?.phase in setOf(TransferUi.Phase.PREPARING, TransferUi.Phase.SENDING, TransferUi.Phase.VALIDATING) -> "the file transfer finishes"
-            !manual && holders > 0 -> "the app isn’t in use"
+            !manual && holders.isNotEmpty() -> "the app isn’t in use"
             else -> null
         }
     }
