@@ -117,6 +117,9 @@ class FakeReceiver : AutoCloseable {
         commands[id] = JsonObject(commands.getValue(id) + ("revision" to JsonPrimitive(revision)))
     }
 
+    /** Another device plays, queues and shows photos in a private session. */
+    @Synchronized fun hideFromPhone() { snapshot = Fixtures.hidden(snapshot) }
+
     /** A phone paired earlier, with [token]. */
     @Synchronized fun trust(token: String) { tokens += token }
 
@@ -126,9 +129,6 @@ class FakeReceiver : AutoCloseable {
         val permissions = JsonObject(you["permissions"]!!.jsonObject + ("interrupt" to JsonPrimitive(level)))
         snapshot = JsonObject(snapshot + ("you" to JsonObject(you + ("permissions" to permissions))))
     }
-
-    /** Another device plays, queues and shows photos in a private session. */
-    @Synchronized fun hideFromPhone() { snapshot = Fixtures.hidden(snapshot) }
 
     /** The commands the TV took, by id. */
     val commandIds: List<String> @Synchronized get() = commands.keys.toList()
