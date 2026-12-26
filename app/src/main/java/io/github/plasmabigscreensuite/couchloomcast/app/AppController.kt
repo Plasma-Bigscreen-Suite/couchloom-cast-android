@@ -45,6 +45,7 @@ import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
 import io.github.plasmabigscreensuite.couchloomcast.net.isLostLink
 import io.github.plasmabigscreensuite.couchloomcast.net.kinds
 import io.github.plasmabigscreensuite.couchloomcast.net.staleRevision
+import io.github.plasmabigscreensuite.couchloomcast.net.UnreadableAnswerException
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.store.Settings
 import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
@@ -370,6 +371,9 @@ class AppController(
             }
         } catch (e: ApiException) {
             _ui.update { u -> u.copy(preview = u.preview?.copy(loading = false, error = e.message)) }
+        } catch (e: UnreadableAnswerException) {
+            // The TV did answer, so the person isn't sent to check whether it is on.
+            _ui.update { u -> u.copy(preview = u.preview?.copy(loading = false, error = e.message)) }
         } catch (e: IOException) {
             _ui.update { u -> u.copy(preview = u.preview?.copy(loading = false, error = "offline")) }
         }
@@ -397,7 +401,7 @@ class AppController(
         if (u.activeTvId != p.tvId || api == null || u.connection != Connection.Online) {
             notice("Reconnect to ${p.tvName} first."); return
         }
-        val (cmd, a) = prepare(action)!!
+        val (cmd, a) = prepare(action) ?: return
         scope.launch { onDone(deliver(cmd, a)) }
     }
 
@@ -406,12 +410,13 @@ class AppController(
         val u = _ui.value
         val p = u.preview ?: return null
         val r = p.resolve ?: return null
+        val previewId = r.previewId ?: return null
         val c = r.candidates.getOrNull(p.candidate) ?: return null
         val a = api ?: return null
         // With no app that can open it now, the TV decides: it queues for one that is only away, or says why it can't.
         val player = p.player.takeUnless { c.players.all { it.problem != null } }
         val body = CommandBody(
-            commandId = p.commandId, tvId = p.tvId, previewId = r.previewId, candidate = p.candidate, action = action,
+            commandId = p.commandId, tvId = p.tvId, previewId = previewId, candidate = p.candidate, action = action,
             player = player, startTime = if (p.startTimeOn) c.startTime else null,
             rememberPlayer = p.rememberPlayer, private = u.settings.privateSession,
         )
@@ -775,7 +780,7 @@ class AppController(
         scope.launch {
             try {
                 val d = a.immichAlbum(id)
-                _ui.update { it.copy(immich = it.immich.copy(loading = false, albumTitle = d.album.title, items = d.items)) }
+                _ui.update { it.copy(immich = it.immich.copy(loading = false, albumTitle = d.album.title ?: "Photos", items = d.items)) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 _ui.update { it.copy(immich = it.immich.copy(loading = false, error = (e as? ApiException)?.code ?: "offline")) }

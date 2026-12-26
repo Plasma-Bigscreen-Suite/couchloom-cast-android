@@ -280,4 +280,20 @@ class CastApiTest {
         assertEquals(-1, closed.code)
         assertTrue(closed.failure is java.io.IOException)
     }
+
+    @Test fun anAnswerWithoutAMatchIsAnAnswer() = runBlocking {
+        answer = { ok(Fixtures.noMatch().toString()) }
+        val r = api().resolve(buildJsonObject { put("kind", "url"); put("url", "https://www.imdb.com/title/tt0560816/") })
+        assertNull(r.previewId)
+        assertEquals(Fixtures.NO_MATCH, r.problem!!.message)
+    }
+
+    @Test fun anAnswerThatCantBeReadIsNotSilence() = runBlocking {
+        for (body in listOf("<html>", "{\"candidates\":7}")) {
+            answer = { ok(body) }
+            val e = runCatching { api().resolve(buildJsonObject { }) }.exceptionOrNull()
+            assertTrue("$e", e is UnreadableAnswerException)
+            assertEquals("The TV’s answer couldn’t be read", e!!.message)
+        }
+    }
 }
