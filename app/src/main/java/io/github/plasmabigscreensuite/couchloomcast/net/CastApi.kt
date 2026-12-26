@@ -62,15 +62,25 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}) : Receiv
     }
 
     private suspend fun call(r: Request): JsonElement {
-        val resp = client.newCall(r).await()
-        resp.use {
-            val text = it.body.string()
-            if (!it.isSuccessful) throw toError(it.code, text)
-            if (text.isBlank()) return JsonNull
-            val el = readable { WireJson.parseToJsonElement(text) }
-            if (el is JsonObject && el["ok"] == JsonPrimitive(false)) throw toError(it.code, text)
-            return el
-        }
+        val answer = client.newCall(r).answer()
+        val text = answer.text
+        if (!answer.ok) throw toError(answer.code, text)
+        if (text.isBlank()) return JsonNull
+        val el = readable { WireJson.parseToJsonElement(text) }
+        if (el is JsonObject && el["ok"] == JsonPrimitive(false)) throw toError(answer.code, text)
+        return el
+    }
+
+    private class Answer(val code: Int, val ok: Boolean, val text: String)
+
+    /** The whole answer, read on the client's own thread: callers are on the main thread, which may not wait for the network. */
+    private suspend fun Call.answer(): Answer = suspendCancellableCoroutine { cont ->
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = cont.resumeWith(Result.failure(e))
+            override fun onResponse(call: Call, response: Response) =
+                cont.resumeWith(runCatching { response.use { Answer(it.code, it.isSuccessful, it.body.string()) } })
+        })
+        cont.invokeOnCancellation { runCatching { cancel() } }
     }
 
     private fun toError(http: Int, text: String): ApiException {

@@ -25,11 +25,11 @@ class MirrorAudioSession(
     private var included = false
     private var follow: Job? = null
 
-    /** Asks the TV for a mirror, with audio when it is wanted and possible. Null: the TV refused to mirror; [refused] gets its reason. */
-    suspend fun create(ability: EncoderAbility, refused: (String) -> Unit = {}): AppController.MirrorSession? {
+    /** Asks the TV for a mirror, with audio when it is wanted and possible. Null: the TV refused to mirror; [refused] gets its reason and [note] what went wrong, for the log. */
+    suspend fun create(ability: EncoderAbility, note: (String) -> Unit = {}, refused: (String) -> Unit = {}): AppController.MirrorSession? {
         val wanted = controller.ui.value.settings.mirrorAudio
         val available = availability()
-        val created = controller.mirrorCreate(ability, audio = wanted && available == AudioAvailability.Available, refused) ?: return null
+        val created = controller.mirrorCreate(ability, audio = wanted && available == AudioAvailability.Available, note, refused) ?: return null
         included = created.plan.audio
         val without = MirrorAudio.withoutAudio(wanted, available, controller.ui.value.tvPlaysAudio) ?: MirrorAudio.TV_CANNOT
         controller.mirrorAudio(included, without.takeIf { !included })

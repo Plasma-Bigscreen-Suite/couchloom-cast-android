@@ -201,6 +201,53 @@ class ReceiverFlowTest {
         assertEquals(null, ui.mirror.tvStats!!.video!!.jitter)
     }
 
+    private fun mirror(notes: MutableList<String> = mutableListOf()) = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true, note = { notes += it }) }
+
+    private fun playsSound() { tv.mirrorCapabilities = buildJsonObject { put("audio", true) } }
+
+    /** The connection the phone kept from its last request is dead, which it finds out only by using it. */
+    @Test fun aMirrorStartsOverAConnectionThatDiedUnnoticed() {
+        playsSound()
+        trusted()
+        // Everything asked at the start is answered: one connection is left, and it is idle.
+        eventually("the history") { ui.history.loaded }
+        tv.hangsUpAfterInfo = true
+        val notes = mutableListOf<String>()
+        val session = mirror(notes)
+        assertEquals("$notes", "m-1", session?.id)
+        assertTrue(session!!.plan.audio)
+        assertEquals("the lost request never reached the TV", 1, tv.mirrorRequests.size)
+        assertTrue("$notes", notes.single().startsWith("mirror request: ") && notes.single().endsWith("; trying once more"))
+    }
+
+    @Test fun aMirrorRequestLostOnTheWayIsSentOnceMore() {
+        playsSound()
+        trusted()
+        tv.mirrorsCut.set(1)
+        assertEquals("m-1", mirror()?.id)
+        assertEquals(listOf("m-1"), tv.mirrorIds)
+        // Lost twice: the person hears it, there is no third try.
+        val before = tv.log.count { it == "POST /api/v1/mirror" }
+        tv.mirrorsCut.set(5)
+        val notes = mutableListOf<String>()
+        assertEquals(null, mirror(notes))
+        assertEquals(2, tv.log.count { it == "POST /api/v1/mirror" } - before)
+        assertEquals(notes.toString(), 2, notes.size)
+        assertTrue("no address in ${notes}", notes.none { tv.host in it || "${tv.port}" in it })
+        assertEquals(listOf("m-1"), tv.mirrorIds)
+    }
+
+    /** The TV did start the mirror: asking again with the same command gets that one, never a second. */
+    @Test fun aLostAnswerNeverMakesASecondMirror() {
+        playsSound()
+        trusted()
+        tv.mirrorAnswersCut.set(1)
+        val session = mirror()
+        assertEquals(2, tv.mirrorRequests.size)
+        assertEquals(1, tv.mirrorRequests.map { it["command_id"] }.distinct().size)
+        assertEquals(listOf(session?.id), tv.mirrorIds)
+    }
+
     @Test fun aSignedOutRequestIsRefusedAndMeansRemoved() {
         // A token the TV doesn't know (it was revoked while the phone was away).
         store.add(tv.tvId, "Living Room TV", tv.host, tv.port, tv.pin, "d-9", "stale-token")

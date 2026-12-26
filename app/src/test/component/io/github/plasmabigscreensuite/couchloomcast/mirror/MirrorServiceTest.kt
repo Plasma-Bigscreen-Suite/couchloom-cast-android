@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Looper
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.TestApp
@@ -22,8 +24,11 @@ import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import io.github.plasmabigscreensuite.couchloomcast.idle
 import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
 import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.projection
+import io.github.plasmabigscreensuite.couchloomcast.net.PinMismatchException
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
 import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -42,7 +47,13 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import java.io.EOFException
+import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.time.Duration
+import javax.net.ssl.SSLHandshakeException
 
 /** Shared steps: the consent intent, the service started with it, and what it shows. */
 abstract class MirrorServiceBase {
@@ -289,6 +300,100 @@ class MirrorServiceTest : MirrorServiceBase() {
         }
         assertEquals(0, app.transport.created)
         assertFalse(app.api.called("mirrorStop"))
+    }
+
+    private fun logged() = ShadowLog.getLogsForTag("CouchloomMirror").map { it.msg }
+
+    private fun starts() = app.api.calls.count { it.startsWith("mirrorStart") }
+
+    /** The link breaks under a mirror request: one more try after a moment, and the log says what broke, not where. */
+    @Test fun aStartThatLosesItsConnectionIsTriedOnceMore() {
+        app.pair()
+        app.api.onMirrorStart = {
+            app.api.onMirrorStart = { MirrorCreated("m-1") }
+            throw SocketException("recvfrom failed: 192.0.2.10").initCause(ErrnoException("recvfrom", OsConstants.ECONNABORTED))
+        }
+        launch()
+        assertEquals("not at once", 1, starts())
+        assertEquals(MirrorUi.Phase.CONNECTING, ui.mirror.phase)
+        waitFor(1)
+        assertEquals(2, starts())
+        assertEquals(1, app.transport.created)
+        assertTrue(logged().toString(), logged().any { Regex("mirror request: SocketException/ECONNABORTED after \\d+ ms, connected; trying once more").matches(it) })
+        assertTrue(logged().none { "192.0.2.10" in it })
+    }
+
+    @Test fun aStartThatFailsAgainSaysSoAndIsLogged() {
+        app.pair()
+        app.api.onMirrorStart = { throw IOException("unexpected end of stream on https://192.0.2.10:8787/...", EOFException()) }
+        val c = launch()
+        waitFor(1)
+        assertEquals(2, starts())
+        assertEquals(MirrorUi(MirrorUi.Phase.FAILED, "The TV couldn’t start mirroring. Nothing was captured.", null), ui.mirror)
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
+        assertEquals(2, logged().count { it.startsWith("mirror request: IOException/EOFException after ") })
+        assertTrue(logged().none { "192.0.2.10" in it })
+        waitFor(30)
+        assertEquals("no third try", 2, starts())
+    }
+
+    /** The TV's own no, a wait that ran out, another TV's key and an unreadable answer: asking again changes nothing. */
+    @Test fun onlyABrokenConnectionIsTriedAgain() {
+        app.pair()
+        for ((error, name) in listOf(
+            apiError("conflict", 409) to "conflict 409",
+            SocketTimeoutException("timeout") to "SocketTimeoutException",
+            SSLHandshakeException("pin").initCause(PinMismatchException("seen")) to "SSLHandshakeException/PinMismatchException",
+            IOException("unread", SerializationException("json")) to "IOException/SerializationException",
+            IllegalStateException("closed") to "IllegalStateException",
+        )) {
+            app.api.calls.clear(); ShadowLog.clear()
+            app.api.onMirrorStart = { throw error }
+            launch()
+            waitFor(2)
+            assertEquals(name, 1, starts())
+            assertTrue("$name in ${logged()}", logged().any { it.startsWith("mirror request: $name after ") && !it.endsWith("once more") })
+            assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+        }
+    }
+
+    /** What the TV can do is asked on the same connection: losing that question must not cost the sound. */
+    @Test fun aLostQuestionAboutSoundIsAskedOnceMore() {
+        app.pair()
+        val info = app.api.onInfo()
+        val plays = { info.copy(capabilities = TvCapabilities(MirrorCapabilities(audio = true))) }
+        app.api.onInfo = { app.api.onInfo = plays; throw SocketException("reset") }
+        launch()
+        waitFor(1)
+        assertTrue(app.api.calls.toString(), app.api.called("mirrorStart automatic") || app.api.called("mirrorStart auto"))
+        assertTrue(logged().toString(), logged().any { it.startsWith("mirror capabilities: SocketException after ") })
+    }
+
+    @Test fun aStartWithoutATvToAskIsLogged() {
+        launch()
+        assertTrue(logged().toString(), "mirror request: no TV to ask" in logged())
+    }
+
+    /** The service ended while the TV was still deciding: that is no failure of the request. */
+    @Test fun aRequestGivenUpIsNeitherLoggedNorRepeated() {
+        app.pair()
+        app.api.onMirrorStart = { throw CancellationException("the service ended") }
+        launch()
+        waitFor(2)
+        assertEquals(1, starts())
+        assertTrue(logged().toString(), logged().none { it.startsWith("mirror request") })
+        assertFalse(ui.mirror.phase == MirrorUi.Phase.FAILED)
+    }
+
+    @Test fun stoppingBeforeTheSecondTryEndsIt() {
+        app.pair()
+        app.api.onMirrorStart = { throw SocketException("reset") }
+        val c = launch()
+        c.get().onStartCommand(Intent(app, MirrorService::class.java).setAction(MirrorService.ACTION_STOP), 0, 2)
+        c.destroy()
+        waitFor(5)
+        assertEquals(1, starts())
+        assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
     }
 
     @Test fun rotationResizesTheCaptureBeforeAndroid14() {

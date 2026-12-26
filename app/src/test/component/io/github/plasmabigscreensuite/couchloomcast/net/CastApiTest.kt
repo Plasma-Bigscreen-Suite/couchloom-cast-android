@@ -6,10 +6,13 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -32,6 +35,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -72,6 +76,25 @@ class CastApiTest {
         assertEquals(documented("mirror-start.json"), sent())
         assertTrue(api().mirrorStart("0123456789abcdef", MirrorOptions("balanced", audio = true)).audio)
         assertEquals(documented("mirror-start-sound.json"), sent())
+    }
+
+    /** The app calls from the main thread, where Android allows no waiting on the network. */
+    @Test fun anAnswerThatArrivesSlowlyNeverHoldsTheCallingThread() {
+        answer = { ok(response("info.json")).newBuilder().bodyDelay(1_500, TimeUnit.MILLISECONDS).build() }
+        val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val longest = main.use {
+            runBlocking(it) {
+                var last = System.nanoTime()
+                var longest = 0L
+                fun tick() { val now = System.nanoTime(); longest = maxOf(longest, now - last); last = now }
+                val ticks = launch { while (true) { delay(20); tick() } }
+                assertEquals("Living Room TV", api().info().name)
+                tick()
+                ticks.cancel()
+                TimeUnit.NANOSECONDS.toMillis(longest)
+            }
+        }
+        assertTrue("the thread was held for $longest ms", longest < 1_000)
     }
 
     @Test fun everyCallUsesItsDocumentedRoute() = runBlocking {
