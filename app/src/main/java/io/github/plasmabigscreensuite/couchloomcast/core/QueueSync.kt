@@ -21,7 +21,7 @@ data class QueueView(
         if (pending != null) return null
         val item = server.firstOrNull { it.itemId == itemId } ?: return null
         if ("move" !in item.can) return null
-        if (before != null && server.none { it.itemId == before }) return null
+        if (before != null && server.none { !it.private && it.itemId == before }) return null
         if (QueueOps.move(server, itemId, before).map { it.itemId } == server.map { it.itemId }) return null
         return copy(pending = PendingMove(itemId, before, revision), notice = null)
     }

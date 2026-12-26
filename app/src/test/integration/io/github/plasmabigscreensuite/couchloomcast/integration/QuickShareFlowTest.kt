@@ -256,4 +256,32 @@ class QuickShareFlowTest {
         assertEquals("Stremio TV is installed but cannot be controlled.", q.message)
         assertEquals(0, posted)
     }
+
+    // ---- nothing to send ----------------------------------------------------------------------------------
+
+    @Test fun aLinkTheTvCantMatchIsAnsweredNotOffline() {
+        tv.resolveBody = Fixtures.noMatch()
+        tv.allowInterrupt("play_now")
+        share("https://www.imdb.com/title/tt0560816/")
+        eventually("the TV's answer") { ui.quick?.phase == QuickShareUi.Phase.BLOCKED }
+        assertEquals(Fixtures.NO_MATCH, q.message)
+        onMain { c.previewLink(tv.tvId, "https://www.imdb.com/title/tt0560816/") }
+        eventually("the preview") { ui.preview?.loading == false }
+        assertEquals(null, ui.preview!!.error)
+        assertEquals(Fixtures.NO_MATCH, ui.preview!!.resolve!!.problem!!.message)
+        onMain { c.send("play_now") }
+        assertEquals("nothing was sent", 0, posted)
+        assertTrue(ui.commands.isEmpty())
+    }
+
+    @Test fun aTvThatHidesWhatAnotherDevicePlaysStillTakesAShare() {
+        tv.hideFromPhone()
+        tv.resolveFixture = "resolve-matched.json"
+        tv.allowInterrupt("play_now")
+        share("https://www.netflix.com/title/80000001")
+        eventually("the confirmation") { ui.quick?.phase == QuickShareUi.Phase.SENT }
+        assertTrue(ui.snapshot!!.nowPlaying!!.private)
+        assertEquals("Private", ui.queue!!.items.first().media.title)
+        assertEquals(1, posted)
+    }
 }

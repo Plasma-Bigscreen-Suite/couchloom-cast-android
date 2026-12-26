@@ -253,4 +253,15 @@ class ShareActivityTest {
         assertTrue(activity.isFinishing)
         assertNull(ui.quick)
     }
+
+    @Test fun aLinkTheTvCantMatchSaysWhatTheTvSaid() {
+        app.api.onResolve = { WireJson.decodeFromJsonElement<ResolveResponse>(Fixtures.noMatch()) }
+        app.pair(connect = false)
+        launch(share("https://www.imdb.com/title/tt0560816/"))
+        rule.onNodeWithText("Can’t open this on Living Room TV").assertExists()
+        rule.onNodeWithText(Fixtures.NO_MATCH, substring = true).assertExists()
+        rule.onNodeWithText("didn’t answer", substring = true).assertDoesNotExist()
+        assertTrue("nothing was sent", commands.isEmpty())
+        assertNull("the full app stays closed", started())
+    }
 }

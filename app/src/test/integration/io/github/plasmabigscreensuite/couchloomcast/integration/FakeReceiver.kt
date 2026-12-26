@@ -127,6 +127,9 @@ class FakeReceiver : AutoCloseable {
         snapshot = JsonObject(snapshot + ("you" to JsonObject(you + ("permissions" to permissions))))
     }
 
+    /** Another device plays, queues and shows photos in a private session. */
+    @Synchronized fun hideFromPhone() { snapshot = Fixtures.hidden(snapshot) }
+
     /** The commands the TV took, by id. */
     val commandIds: List<String> @Synchronized get() = commands.keys.toList()
 
