@@ -171,36 +171,6 @@ class ReceiverFlowTest {
         eventually("the setting") { ui.settings.mirrorProfile == "high" }
     }
 
-    @Test fun mirrorsToTheReleasedReceiverWithNothingItWouldRefuse() {
-        trusted()
-        val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }
-        assertEquals("only the command id: ${tv.mirrorRequests}", setOf("command_id"), tv.mirrorRequests.single().keys)
-        assertEquals("m-1", session!!.id)
-        assertEquals(30, session.plan.fps)
-        assertEquals(false, session.plan.audio)
-        // It has no stats either: that is no error, the TV's numbers are just missing.
-        onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
-        eventually("the stats request") { "GET /api/v1/mirror/m-1/stats" in tv.log }
-        assertEquals(null, ui.mirror.tvStats)
-        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
-    }
-
-    @Test fun mirrorsToANewReceiverWithTheProfileAndReadsItsStats() {
-        tv.mirrorCapabilities = buildJsonObject {
-            put("audio", true); put("video_codecs", JsonArray(listOf(JsonPrimitive("H264"), JsonPrimitive("VP8")))); put("stats", true)
-        }
-        trusted()
-        val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }!!
-        val body = tv.mirrorRequests.single()
-        assertEquals("high", body["profile"]!!.jsonPrimitive.content)
-        assertEquals("true", body["audio"]!!.jsonPrimitive.content)
-        assertEquals(60, session.plan.fps)
-        assertTrue(session.plan.audio)
-        onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
-        eventually("the TV's numbers") { ui.mirror.tvStats?.video?.presentedFps == 29.8 }
-        assertEquals(null, ui.mirror.tvStats!!.video!!.jitter)
-    }
-
     private fun mirror(notes: MutableList<String> = mutableListOf()) = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true, note = { notes += it }) }
 
     private fun playsSound() { tv.mirrorCapabilities = buildJsonObject { put("audio", true) } }
@@ -246,6 +216,36 @@ class ReceiverFlowTest {
         assertEquals(2, tv.mirrorRequests.size)
         assertEquals(1, tv.mirrorRequests.map { it["command_id"] }.distinct().size)
         assertEquals(listOf(session?.id), tv.mirrorIds)
+    }
+
+    @Test fun mirrorsToTheReleasedReceiverWithNothingItWouldRefuse() {
+        trusted()
+        val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }
+        assertEquals("only the command id: ${tv.mirrorRequests}", setOf("command_id"), tv.mirrorRequests.single().keys)
+        assertEquals("m-1", session!!.id)
+        assertEquals(30, session.plan.fps)
+        assertEquals(false, session.plan.audio)
+        // It has no stats either: that is no error, the TV's numbers are just missing.
+        onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
+        eventually("the stats request") { "GET /api/v1/mirror/m-1/stats" in tv.log }
+        assertEquals(null, ui.mirror.tvStats)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+    }
+
+    @Test fun mirrorsToANewReceiverWithTheProfileAndReadsItsStats() {
+        tv.mirrorCapabilities = buildJsonObject {
+            put("audio", true); put("video_codecs", JsonArray(listOf(JsonPrimitive("H264"), JsonPrimitive("VP8")))); put("stats", true)
+        }
+        trusted()
+        val session = runBlocking(main) { c.mirrorCreate(hardwareH264, audio = true) }!!
+        val body = tv.mirrorRequests.single()
+        assertEquals("high", body["profile"]!!.jsonPrimitive.content)
+        assertEquals("true", body["audio"]!!.jsonPrimitive.content)
+        assertEquals(60, session.plan.fps)
+        assertTrue(session.plan.audio)
+        onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
+        eventually("the TV's numbers") { ui.mirror.tvStats?.video?.presentedFps == 29.8 }
+        assertEquals(null, ui.mirror.tvStats!!.video!!.jitter)
     }
 
     @Test fun aSignedOutRequestIsRefusedAndMeansRemoved() {
