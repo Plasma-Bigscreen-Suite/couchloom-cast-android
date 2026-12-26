@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.core
 
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink.Stage
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink.Step
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPresence.Gone
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -14,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MirrorLinkTest {
+    private var clock = 1_000L
     private val sent = mutableListOf<JsonObject>()
     private val logged = mutableListOf<String>()
     private var accept = true
@@ -73,8 +75,11 @@ class MirrorLinkTest {
         assertNull(link.connection("CONNECTED"))
         assertNull(link.ice("COMPLETED"))  // no step back
         assertEquals(Stage.CONNECTED, link.stage)
-        assertEquals(Step.End(MirrorLink.LINK_LOST), link.connection("FAILED"))
+        // The TV gets a moment to say it closed the mirror.
+        assertEquals(Step.Wait(MirrorLink.NOTICE_WAIT_MS), link.connection("FAILED"))
+        assertEquals(Step.End(MirrorLink.LINK_LOST), link.lost())
         assertEquals(Stage.ENDED, link.stage)
+        assertNull(link.lost())
         // Nothing moves an ended link.
         assertNull(link.ice("CONNECTED"))
         assertNull(link.connection("CONNECTED"))
@@ -87,7 +92,7 @@ class MirrorLinkTest {
     @Test fun failuresSayHowFarTheLinkGot() {
         fun fresh() = MirrorLink(send = { true })
         fresh().let { l -> l.offer(OFFER); l.remote(answer()); assertEquals(Step.End(MirrorLink.NO_ROUTE), l.ice("FAILED")) }
-        fresh().let { l -> l.offer(OFFER); l.ice("CONNECTED"); l.connection("CONNECTED"); assertEquals(Step.End(MirrorLink.LINK_LOST), l.ice("FAILED")) }
+        fresh().let { l -> l.offer(OFFER); l.ice("CONNECTED"); l.connection("CONNECTED"); assertEquals(Step.Wait(MirrorLink.NOTICE_WAIT_MS), l.ice("FAILED")); assertEquals(Step.End(MirrorLink.LINK_LOST), l.lost()) }
         fresh().let { l -> l.offer(OFFER); l.remote(answer()); l.ice("CONNECTED"); assertEquals(Step.End(MirrorLink.NOT_SECURED), l.connection("FAILED")) }
         fresh().let { l -> l.offer(OFFER); l.remote(answer()); assertEquals(Step.End(MirrorLink.NO_ROUTE), l.connection("FAILED")) }
         fresh().let { l -> l.offer(OFFER); assertEquals(Step.End(MirrorLink.TV_CLOSED), l.connection("CLOSED")) }
@@ -143,5 +148,83 @@ class MirrorLinkTest {
         const val HOST = "candidate:1 1 udp 2122260223 192.168.1.30 50000 typ host generation 0"
         const val SRFLX = "candidate:2 1 udp 1686052607 203.0.113.9 50000 typ srflx raddr 192.168.1.30 rport 50000"
         const val TV_HOST = "candidate:9 1 udp 2122260223 192.168.1.20 40000 typ host"
+    }
+
+    @Test fun aMirrorGoneFromTheTvSaysWhoEndedIt() {
+        fun live() = MirrorLink(send = { true }, now = { clock }) { logged += it }.also { it.offer(OFFER); it.remote(answer()); it.ice("CONNECTED"); it.connection("CONNECTED") }
+        assertEquals(Step.End(MirrorLink.TV_CLOSED), live().gone(Gone.WHILE_CONNECTED))
+        assertTrue("the TV no longer shows the mirror" in logged)
+        assertEquals("the phone was away", Step.End(MirrorLink.LINK_LOST), live().gone(Gone.WHILE_AWAY))
+        live().let { l -> l.connection("DISCONNECTED"); clock += MirrorLink.NOTICE_WAIT_MS; assertEquals(Step.End(MirrorLink.LINK_LOST), l.gone(Gone.WHILE_CONNECTED)) }
+        // A short gap that is over is no reason.
+        live().let { l -> l.ice("DISCONNECTED"); l.ice("CONNECTED"); assertEquals(Step.End(MirrorLink.TV_CLOSED), l.gone(Gone.WHILE_CONNECTED)); assertNull(l.gone(Gone.WHILE_CONNECTED)) }
+    }
+
+    /** A link that is live, on [clock]. */
+    private fun liveNow() = MirrorLink(send = { true }, now = { clock }).also { it.offer(OFFER); it.remote(answer()); it.ice("CONNECTED"); it.connection("CONNECTED") }
+
+    @Test fun theTvClosesTheVideoLinkJustBeforeItSaysSo() {
+        // Measured on a phone, in ms from the drop to the TV's notice; then the longest a TV takes to clean up.
+        for (ms in listOf(6L, 8, 10, 13, 15, 41, 5_000)) liveNow().let { l ->
+            assertNull(l.ice("DISCONNECTED"))
+            clock += ms
+            assertEquals("$ms ms", Step.End(MirrorLink.TV_CLOSED), l.gone(Gone.WHILE_CONNECTED))
+        }
+        // A drop right before the phone lost the control connection too is a lost link.
+        liveNow().let { l -> l.ice("DISCONNECTED"); assertEquals(Step.End(MirrorLink.LINK_LOST), l.gone(Gone.WHILE_AWAY)) }
+    }
+
+    @Test fun aDropCountsFromItsFirstSign() {
+        liveNow().let { l ->
+            l.ice("DISCONNECTED"); clock += 4_000
+            l.connection("DISCONNECTED"); clock += 1_000
+            assertEquals("the rest of the wait", Step.Wait(MirrorLink.NOTICE_WAIT_MS - 5_000), l.ice("FAILED"))
+            assertNull("one wait", l.connection("FAILED"))
+            clock += 500
+            assertEquals(Step.End(MirrorLink.TV_CLOSED), l.gone(Gone.WHILE_CONNECTED))
+        }
+        // As on a phone that lost its Wi-Fi: 10 s after the drop there is nothing to wait for.
+        liveNow().let { l -> l.ice("DISCONNECTED"); l.connection("DISCONNECTED"); clock += 9_991; assertEquals(Step.End(MirrorLink.LINK_LOST), l.ice("FAILED")) }
+    }
+
+    @Test fun aLinkThatComesBackDuringTheWaitGoesOn() {
+        val l = liveNow()
+        assertNull("nothing failed", l.lost())
+        l.ice("FAILED")
+        assertNull(l.ice("CONNECTED"))
+        assertNull(l.lost())
+        assertEquals(Stage.CONNECTED, l.stage)
+        assertEquals("a new failure waits anew", Step.Wait(MirrorLink.NOTICE_WAIT_MS), l.connection("FAILED"))
+    }
+}
+
+class MirrorPresenceTest {
+    private val before = Fixtures.snapshot("household.json").copy(mirror = null)
+    private fun showing(id: String) = before.copy(mirror = MirrorState(id))
+    private val presence = MirrorPresence("m-1")
+
+    @Test fun onlyAMirrorTheTvHasShownCanBeGone() {
+        assertNull(presence.update(null, true))
+        assertNull(presence.update(before, true))
+        assertNull("another phone's", presence.update(showing("mirror"), true))
+        assertNull(presence.update(before, true))
+        assertNull(presence.update(showing("m-1"), true))
+        assertNull("another TV's state", presence.update(before.copy(tv = TvInfo("tv-2", "Bedroom TV")), true))
+        assertEquals(Gone.WHILE_CONNECTED, presence.update(before, true))
+    }
+
+    @Test fun aBreakProvesNothingUntilTheTvIsHeardAgain() {
+        presence.update(showing("m-1"), true)
+        assertNull("the last state is kept while away", presence.update(showing("m-1"), false))
+        assertNull("the TV held it", presence.update(showing("m-1"), true))
+        assertEquals(Gone.WHILE_CONNECTED, presence.update(before, true))
+    }
+
+    @Test fun aMirrorGoneAfterABreakEndedWhileThePhoneWasAway() {
+        presence.update(showing("m-1"), true)
+        presence.update(showing("m-1"), false)
+        // The new state arrives just before the connection counts as up.
+        assertEquals(Gone.WHILE_AWAY, presence.update(before, false))
+        assertEquals(Gone.WHILE_AWAY, presence.update(before, true))
     }
 }
