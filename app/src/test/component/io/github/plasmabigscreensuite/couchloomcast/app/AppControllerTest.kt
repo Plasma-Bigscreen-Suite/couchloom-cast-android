@@ -979,6 +979,26 @@ class AppControllerTest {
         assertTrue(h.api.called("mirrorStop m-1"))
     }
 
+    /** The TV's event can confirm a cast before its answer is here; the next link may be open by then. */
+    @Test fun theAnswerToACastLeavesTheNextPreviewOpen() = runTest {
+        val h = h()
+        h.online()
+        h.c.previewLink(h.ui.activeTvId!!, "https://youtu.be/first"); runCurrent()
+        h.api.onCommand = {
+            h.c.previewLink(h.ui.activeTvId!!, "https://youtu.be/second")
+            CommandResult(it.commandId, "queued")
+        }
+        h.c.send("queue"); runCurrent()
+        assertEquals(OutgoingCommand.Phase.CONFIRMED, h.ui.commands.single().phase)
+        assertEquals("https://youtu.be/second", h.ui.preview?.link?.url)
+        assertFalse(h.ui.preview!!.commandId == h.ui.commands.single().commandId)
+        assertFalse("ready to send too", h.ui.preview!!.sending)
+        // Its own answer still closes it.
+        h.api.onCommand = { CommandResult(it.commandId, "queued") }
+        h.c.send("queue"); runCurrent()
+        assertNull(h.ui.preview)
+    }
+
     private val noHardware = object : EncoderAbility {
         override fun hardware(codec: String) = false
         override fun keepsUp(codec: String, width: Int, height: Int, fps: Int) = false

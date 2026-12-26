@@ -435,7 +435,11 @@ class AppController(
         _ui.value.command(cmd.commandId)?.takeIf { it.unconfirmed }?.let { lookUp(it, _ui.value.activeTvId, a) }
         val out = _ui.value.command(cmd.commandId)!!
         val taken = out.phase == OutgoingCommand.Phase.CONFIRMED
-        _ui.update { s -> s.copy(preview = if (taken) null else s.preview?.copy(sending = false), pendingShare = if (taken) null else s.pendingShare) }
+        _ui.update { s ->
+            // An event may have confirmed it earlier, and the person opened the next one meanwhile: that one stays.
+            if (s.preview != null && s.preview.commandId != cmd.commandId) return@update s
+            s.copy(preview = if (taken) null else s.preview?.copy(sending = false), pendingShare = if (taken) null else s.pendingShare)
+        }
         follow(cmd.commandId)
         return out
     }
