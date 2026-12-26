@@ -191,10 +191,12 @@ class MirrorLinkTest {
         val l = liveNow()
         assertNull("nothing failed", l.lost())
         l.ice("FAILED")
-        assertNull(l.ice("CONNECTED"))
+        assertEquals(Step.Resumed, l.ice("CONNECTED"))
+        assertNull("said once", l.connection("CONNECTED"))
         assertNull(l.lost())
         assertEquals(Stage.CONNECTED, l.stage)
         assertEquals("a new failure waits anew", Step.Wait(MirrorLink.NOTICE_WAIT_MS), l.connection("FAILED"))
+        assertEquals(Step.Resumed, l.connection("CONNECTED"))
     }
 }
 

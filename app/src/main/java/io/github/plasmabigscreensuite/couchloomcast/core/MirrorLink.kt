@@ -28,6 +28,8 @@ class MirrorLink(
         data object Connected : Step
         /** The live link failed. Call [lost] after [ms], unless the TV says first that it closed the mirror. */
         data class Wait(val ms: Long) : Step
+        /** The link is back before that wait was over. */
+        data object Resumed : Step
         data class End(val message: String) : Step
     }
 
@@ -101,9 +103,9 @@ class MirrorLink(
     fun ice(state: String): Step? {
         if (stage == Stage.ENDED) return null
         log("ICE $state")
-        follow(state)
+        val back = follow(state)
         return when (state) {
-            "CONNECTED", "COMPLETED" -> { if (stage < Stage.REACHED) stage = Stage.REACHED; null }
+            "CONNECTED", "COMPLETED" -> { if (stage < Stage.REACHED) stage = Stage.REACHED; back }
             "FAILED" -> if (stage == Stage.CONNECTED) fail() else end(noRoute())
             else -> null
         }
@@ -113,9 +115,9 @@ class MirrorLink(
     fun connection(state: String): Step? {
         if (stage == Stage.ENDED) return null
         log("connection $state")
-        follow(state)
+        val back = follow(state)
         return when (state) {
-            "CONNECTED" -> if (stage == Stage.CONNECTED) null else { stage = Stage.CONNECTED; Step.Connected }
+            "CONNECTED" -> if (stage == Stage.CONNECTED) back else { stage = Stage.CONNECTED; Step.Connected }
             "FAILED" -> when (stage) {
                 Stage.CONNECTED -> fail()
                 Stage.REACHED -> end(NOT_SECURED)
@@ -126,12 +128,15 @@ class MirrorLink(
         }
     }
 
-    /** Keeps the time of a break's first sign: ICE and the peer connection both report it, and then its failure. */
-    private fun follow(state: String) {
-        when (state) {
-            "CONNECTED", "COMPLETED" -> { brokenAt = null; failing = false }
-            "DISCONNECTED", "FAILED" -> if (brokenAt == null) brokenAt = now()
-        }
+    /**
+     * Keeps the time of a break's first sign: ICE and the peer connection both report it, and then its failure.
+     * [Step.Resumed] when a failed link is back.
+     */
+    private fun follow(state: String): Step? {
+        if (state == "DISCONNECTED" || state == "FAILED") { if (brokenAt == null) brokenAt = now(); return null }
+        if (state != "CONNECTED" && state != "COMPLETED") return null
+        brokenAt = null
+        return if (failing) Step.Resumed.also { failing = false } else null
     }
 
     /** How much longer a break may still be the TV closing the mirror. */
