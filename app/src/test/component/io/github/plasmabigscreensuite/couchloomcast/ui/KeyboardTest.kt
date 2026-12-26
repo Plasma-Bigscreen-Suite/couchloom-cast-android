@@ -5,21 +5,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_DP
 import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_SIDEWAYS_DP
+import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_SIDEWAYS_TALL_DP
 import io.github.plasmabigscreensuite.couchloomcast.testing.PHONE
 import io.github.plasmabigscreensuite.couchloomcast.testing.PHONE_SIDEWAYS
+import io.github.plasmabigscreensuite.couchloomcast.testing.STATUS_BAR_DP
 import io.github.plasmabigscreensuite.couchloomcast.testing.showKeyboard
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Dest
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.ScreenScaffold
@@ -117,6 +122,64 @@ class KeyboardTest {
         rule.onNodeWithText("Paste from clipboard").assertDoesNotExist()
         keyboard(0)
         rule.onNodeWithText("Paste from clipboard").assertExists()
+    }
+
+    /**
+     * A tall keyboard on its side leaves about 109 dp, less than the title, a field and a button need. All of it
+     * scrolls then: the field being typed in is shown at once and keeps its focus, and the rest is a swipe away.
+     */
+    private fun scrollsWhenCramped(button: String, title: String) {
+        fun tall(heightDp: Int) { rule.runOnUiThread { view.showKeyboard(heightDp, STATUS_BAR_DP) }; rule.waitForIdle() }
+        val field = rule.onNode(hasSetTextAction())
+        // One unit of slack: the keyboard's height is rounded to whole pixels.
+        val keyboardTop = screenHeight - KEYBOARD_SIDEWAYS_TALL_DP.dp + 1.dp
+        tall(0)
+        val before = bounds(title) to bounds(button)
+        field.performClick()
+        // It slides in, as on a phone.
+        for (step in 1..6) tall(KEYBOARD_SIDEWAYS_TALL_DP * step / 6)
+        fun fieldIsShown(after: String) {
+            val f = field.getBoundsInRoot()
+            assertTrue("$after the whole field is visible, not ${f.height}", f.height >= 56.dp)
+            assertTrue("$after the field ($f) is between the status bar and the keyboard ($keyboardTop)", f.top >= STATUS_BAR_DP.dp && f.bottom <= keyboardTop)
+        }
+        fieldIsShown("once the keyboard is open,")
+        field.assertIsFocused()
+        field.performTextInput("7KQ4MXD2")
+        rule.waitForIdle()
+        fieldIsShown("while typing,")
+        // The rest is reached by scrolling, not covered for good.
+        rule.onNodeWithText(button).performScrollTo()
+        assertTrue("$button is whole: ${bounds(button)}", bounds(button).let { it.bottom <= keyboardTop && it.height >= 48.dp })
+        rule.onNodeWithText(button).assertIsEnabled()
+        rule.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+        field.performScrollTo()
+        fieldIsShown("scrolled back,")
+        tall(0)
+        assertEquals("the title and the button are pinned again once the keyboard is closed", before, bounds(title) to bounds(button))
+        assertTrue("the field stays in view", field.getBoundsInRoot().height >= 56.dp)
+        field.assertIsFocused()
+    }
+
+    @Test @Config(qualifiers = PHONE_SIDEWAYS)
+    fun addressUnderATallKeyboardSideways() {
+        val sent = mutableListOf<String>()
+        open { AddressEntryScreen(onSubmit = { sent += it }) }
+        scrollsWhenCramped("Connect", "Enter TV address")
+        rule.onNodeWithText("Connect").performClick()
+        assertEquals(listOf("7KQ4MXD2"), sent)
+    }
+
+    @Test @Config(qualifiers = PHONE_SIDEWAYS)
+    fun codeUnderATallKeyboardSideways() {
+        open { CodeEntryScreen("Living Room TV", error = null, busy = false) }
+        scrollsWhenCramped("Pair with Living Room TV", "Enter pairing code")
+    }
+
+    @Test @Config(qualifiers = PHONE_SIDEWAYS)
+    fun linkUnderATallKeyboardSideways() {
+        open { LinkEntryScreen(RoomLine("Living Room TV", "Connected", true)) }
+        scrollsWhenCramped("Preview on phone", "Send a link")
     }
 
     /** Typing on the TV happens in a dialog over the remote: the screen behind it does not move. */
