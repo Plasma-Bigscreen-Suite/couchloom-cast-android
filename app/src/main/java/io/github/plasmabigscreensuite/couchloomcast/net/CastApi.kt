@@ -41,6 +41,9 @@ import okhttp3.Response
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
 
+/** The TV answered with something this app can't read. An [IOException]: what became of the request is unknown. */
+class UnreadableAnswerException(cause: Throwable) : IOException("The TV’s answer couldn’t be read", cause)
+
 /** A receiver error (`{"ok":false,"error":{code,message}}`) with the raw body for extras like the current queue. */
 class ApiException(val code: String, override val message: String, val http: Int, val body: JsonObject?) : Exception(message)
 
@@ -87,9 +90,9 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}) : Receiv
     private inline fun <reified T> body(v: T): RequestBody = WireJson.encodeToString(v).toRequestBody(JSON_TYPE)
     private inline fun <reified T> JsonElement.to(): T = readable { WireJson.decodeFromJsonElement(this) }
 
-    /** An answer this app can't read is as good as none: what it was about is unknown, not failed. */
+    /** An answer this app can't read leaves open what became of the request, like none: unknown, not failed. */
     private inline fun <T> readable(block: () -> T): T =
-        try { block() } catch (e: SerializationException) { throw IOException("The TV’s answer couldn’t be read", e) }
+        try { block() } catch (e: SerializationException) { throw UnreadableAnswerException(e) }
 
     private suspend fun get(path: String) = call(req(path).get().build())
     private suspend fun post(path: String, b: RequestBody = "{}".toRequestBody(JSON_TYPE)) = call(req(path).post(b).build())

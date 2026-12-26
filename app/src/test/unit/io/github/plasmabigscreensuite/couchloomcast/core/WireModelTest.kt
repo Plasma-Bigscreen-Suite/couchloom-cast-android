@@ -133,6 +133,47 @@ class WireModelTest {
         assertTrue(Status.FAILED in Status.terminal)
         assertFalse(Status.PLAYING in Status.terminal)
     }
+
+    // ---- what the TV sends as null or leaves out ------------------------------------------------------------
+
+    @Test fun anAnswerWithoutAMatchHasNoPreviewAndSaysWhy() {
+        val r = roundTrip(WireJson.decodeFromJsonElement<ResolveResponse>(Fixtures.noMatch()))
+        assertNull(r.previewId)
+        assertTrue(r.candidates.isEmpty())
+        assertEquals("no_match", r.problem!!.code)
+        assertEquals(QuickShare.Decision.Blocked(Fixtures.NO_MATCH), QuickShare.decide(r, You()))
+    }
+
+    @Test fun aStateWithHiddenItemsIsStillReadable() {
+        val shown = Fixtures.response("snapshot-device.json").jsonObject
+        val s = roundTrip(WireJson.decodeFromJsonElement<Snapshot>(Fixtures.hidden(shown)))
+        val np = s.nowPlaying!!
+        assertTrue(np.private)
+        assertNull(np.media)
+        assertTrue("nothing to control", np.capabilities.isEmpty())
+        val first = s.queue.items.first()
+        assertTrue(first.private && first.can.isEmpty())
+        assertEquals("Private", first.media.title)
+        val rest = WireJson.decodeFromJsonElement<Snapshot>(shown).queue.items
+        assertTrue(rest.isNotEmpty())
+        assertEquals("the others are complete", rest, s.queue.items.drop(1))
+    }
+
+    @Test fun eventsWithHiddenItemsNeedNoNewSnapshot() {
+        val s = Fixtures.snapshot("household.json")
+        fun fold(event: String, data: String) = (SnapshotReducer.fold(s,
+            EventEnvelope("event", s.revision + 1, event, WireJson.parseToJsonElement(data))) as Folded.Updated).snapshot
+        assertTrue(fold("now_playing", """{"private":true}""").nowPlaying!!.private)
+        assertTrue(fold("queue", """{"items":[{"private":true,"item_id":null}],"contributors":1}""").queue.items.single().private)
+        val chosen = fold("photos", """{"album":{"id":null,"title":null,"count":3},"items":[],"index":0}""").photos!!.album!!
+        assertEquals(Album(null, null, 3), chosen)
+    }
+
+    @Test fun aHistoryRowWithoutATitleKeepsTheRestOfTheHistory() {
+        val r = WireJson.decodeFromString<HistoryResponse>(
+            """{"enabled":true,"items":[{"history_id":"h-1","at":"2026-12-21T20:47:00Z","title":null},{"history_id":"h-2","at":"2026-12-21T20:48:00Z","title":"Alpine Light"}]}""")
+        assertEquals(listOf("Cast", "Alpine Light"), r.items.map { it.title })
+    }
 }
 
 class SnapshotReducerEventsTest {

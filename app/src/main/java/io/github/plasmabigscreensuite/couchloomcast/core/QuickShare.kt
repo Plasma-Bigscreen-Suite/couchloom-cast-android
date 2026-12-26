@@ -67,7 +67,7 @@ object QuickShare {
      * the TV puts first counts as that one, whatever follows it: it plays nothing, and Change shows the rest.
      */
     fun decide(r: ResolveResponse, you: You?): Decision {
-        if (r.candidates.isEmpty()) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: NOTHING_FOUND)
+        if (r.candidates.isEmpty() || r.previewId == null) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: NOTHING_FOUND)
         // Nothing on the TV can open any of them now: the TV's own words say why, and Change still offers the queue.
         val unusable = r.candidates.map { blocked(it.players) }
         if (unusable.all { it != null }) return Decision.Blocked(r.problem?.message?.ifBlank { null } ?: unusable.first()!!)
