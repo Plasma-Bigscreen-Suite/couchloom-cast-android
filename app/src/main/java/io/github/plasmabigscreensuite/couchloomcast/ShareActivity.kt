@@ -73,8 +73,8 @@ open class ShareActivity : ComponentActivity() {
         take(intent)
     }
 
-    override fun onStart() { super.onStart(); controller.acquire() }
-    override fun onStop() { controller.release(); super.onStop() }
+    override fun onStart() { super.onStart(); controller.acquire(this) }
+    override fun onStop() { controller.release(this); super.onStop() }
 
     override fun onDestroy() {
         handler.removeCallbacks(autoClose)
