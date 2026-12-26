@@ -1,5 +1,11 @@
 package io.github.plasmabigscreensuite.couchloomcast.net
 
+import org.junit.Assert.assertFalse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import java.net.SocketTimeoutException
+import java.net.InetAddress
+import java.net.ServerSocket
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
@@ -383,6 +389,22 @@ class CastApiTest {
     // ---- events socket ----------------------------------------------------------------------------------
 
     /** Upgrades /api/v1/events and plays [script] against the phone's socket. */
+    /** Otherwise it could still reach the TV later, as a second connection nobody uses. */
+    @Test fun leavingATryToConnectEndsIt() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
+            val scope = CoroutineScope(Dispatchers.IO)
+            val job = scope.launch { CastApi(Endpoint("127.0.0.1", silent.localPort, pin, "tok")).events().collect {} }
+            silent.soTimeout = 10_000
+            silent.accept().use { tv ->
+                tv.soTimeout = 5_000
+                assertTrue("it began to talk", tv.getInputStream().read() >= 0)
+                job.cancel()
+                val end = runCatching { while (tv.getInputStream().read() >= 0) Unit }.exceptionOrNull()
+                assertFalse("still open: $end", end is SocketTimeoutException)
+            }
+        }
+    }
+
     private fun socket(script: (WebSocket) -> Unit) {
         answer = { r ->
             requests += "auth ${r.headers["Authorization"]}"

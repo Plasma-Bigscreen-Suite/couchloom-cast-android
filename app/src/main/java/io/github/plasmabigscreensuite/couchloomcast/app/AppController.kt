@@ -101,6 +101,11 @@ class AppController(
     private var api: ReceiverApi? = null
     /** Who needs the connection now. Named, not counted: nobody can let go of another's hold, or of its own twice. */
     private val holders = mutableSetOf<Any>()
+    /**
+     * The last holder let go since the connection was last begun. Android cuts the network of an app without a
+     * visible screen or a running service after some seconds, so a try from before says nothing about now.
+     */
+    private var leftSince = false
     private var idleJob: Job? = null
     private var pairJob: Job? = null
     private var pairApi: ReceiverApi? = null
@@ -117,12 +122,13 @@ class AppController(
     fun acquire(holder: Any) {
         holders += holder
         idleJob?.cancel()
-        if (socketJob?.isActive != true) connect()
+        if (socketJob?.isActive != true || (leftSince && _ui.value.connection != Connection.Online)) retryConnection()
     }
 
     /** Without a hold of [holder]'s this does nothing. */
     fun release(holder: Any) {
         if (holders.remove(holder) && holders.isEmpty()) {
+            leftSince = true
             idleJob?.cancel()
             idleJob = scope.launch { delay(15_000); if (holders.isEmpty()) disconnect() }
         }
@@ -158,6 +164,7 @@ class AppController(
     }
 
     private fun connect() {
+        leftSince = false
         val tv = _ui.value.activeTv ?: run { _ui.update { it.copy(connection = Connection.None) }; return }
         if (tv.identityChanged) { _ui.update { it.copy(connection = Connection.IdentityChanged) }; return }
         if (tv.revoked) { _ui.update { it.copy(connection = Connection.Revoked) }; return }
@@ -167,7 +174,7 @@ class AppController(
         socketJob?.cancel()
         socketJob = scope.launch {
             var backoff = 1_000L
-            // Ends only by cancellation (disconnect, revocation or a changed identity).
+            // Ends by cancellation (disconnect, revocation or a changed identity), or when nobody needs it any more.
             while (true) {
                 _ui.update { it.copy(connection = Connection.Connecting) }
                 var closedReason = "The TV didn’t answer."
@@ -182,7 +189,9 @@ class AppController(
                 }
                 markInFlightUncertain()
                 _ui.update { it.copy(connection = Connection.Offline(closedReason)) }
-                delay(backoff); backoff = (backoff * 2).coerceAtMost(30_000)
+                delay(backoff)
+                if (holders.isEmpty()) return@launch
+                backoff = (backoff * 2).coerceAtMost(30_000)
             }
         }
     }
@@ -512,12 +521,18 @@ class AppController(
         _ui.update { it.copy(quick = QuickShareUi(QuickShareUi.Phase.CONNECTING, share, shortcutTvId, tv.tvId, tv.name)) }
         when {
             u.activeTvId != tv.tvId -> selectTv(tv.tvId)
-            // Between two tries to reconnect: try now instead of waiting.
-            socketJob?.isActive != true || u.connection is Connection.Offline -> retryConnection()
+            // Never wait for the next try, or for one from before the share: Android may have cut the app off since.
+            u.connection != Connection.Online -> retryConnection()
         }
+        val wasOnline = u.activeTvId == tv.tvId && u.connection == Connection.Online
         quickJob = scope.launch {
             val preview = PreviewUi(tvId = tv.tvId, tvName = tv.name, link = share.chosen, commandId = CommandIds.new())
-            val settled = withTimeoutOrNull(QUICK_CONNECT_MS) { _ui.first { it.connection != Connection.Connecting && it.connection != Connection.None } }
+            val settled = withTimeoutOrNull(QUICK_CONNECT_MS) {
+                suspend fun settle() = _ui.first { it.connection != Connection.Connecting && it.connection != Connection.None }
+                val first = settle()
+                // It counted as connected until now, so nothing was tried for this share yet.
+                if (wasOnline && first.connection is Connection.Offline) { retryConnection(); settle() } else first
+            }
             when (settled?.connection) {
                 Connection.Online -> {}
                 Connection.IdentityChanged, Connection.Revoked -> {

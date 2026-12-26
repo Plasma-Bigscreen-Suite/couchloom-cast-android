@@ -27,6 +27,7 @@ import io.github.plasmabigscreensuite.couchloomcast.testing.MemoryPrefs
 import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
 import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
 import io.github.plasmabigscreensuite.couchloomcast.testing.deviceSnapshot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
@@ -272,6 +273,44 @@ class QuickShareControllerTest {
         advanceTimeBy(AppController.QUICK_CONNECT_MS + 1); runCurrent()
         h.offline()
         assertFalse(api.called("resolve"))
+    }
+
+    /** Seen on a phone: Android cut the network 5 s after the app left, and the try from then failed 10 ms after the share began. */
+    @Test fun aShareIsNotJudgedByATryFromBeforeIt() = runTest {
+        val api = FakeReceiverApi(allowedToPlay())
+        val works = api.onEvents
+        val h = h(api)
+        h.c.acquire("app"); runCurrent()
+        val back = CompletableDeferred<Unit>()
+        api.onEvents = { flow { back.await(); throw IOException("timeout") } }
+        api.drop(); advanceTimeBy(1_001); runCurrent()
+        assertEquals(Connection.Connecting, h.ui.connection)
+        h.c.release("app"); advanceTimeBy(9_000)
+        api.onEvents = works
+        h.c.quickShare(PendingShare.Links(listOf(LinkValidator.validate(netflix)!!)), null)
+        h.c.acquire("sheet")
+        back.complete(Unit); runCurrent()
+        assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
+        assertEquals(1, h.commands.size)
+        assertEquals("one new try, not one for the share and one for its sheet", 3, api.opens)
+    }
+
+    /** The connection was already dead, and the phone hears of it just as the share begins. */
+    @Test fun aConnectionFoundDeadAsTheShareBeginsIsReplaced() = runTest {
+        val h = h()
+        h.c.acquire("app"); runCurrent()
+        h.api.drop()
+        h.share(netflix)
+        assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
+        assertEquals(2, h.api.opens)
+        assertEquals(1, h.commands.size)
+        // And if the TV really is gone, that one new try says so.
+        val gone = h()
+        gone.c.acquire("app"); runCurrent()
+        gone.api.onEvents = { emptyFlow() }; gone.api.drop()
+        gone.share(netflix)
+        gone.offline()
+        assertEquals(2, gone.api.opens)
     }
 
     @Test fun aTvThatRefusesTheConnectionIsReportedAtOnce() = runTest {

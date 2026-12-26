@@ -35,7 +35,9 @@ import io.github.plasmabigscreensuite.couchloomcast.testing.apiError
 import io.github.plasmabigscreensuite.couchloomcast.core.SharedItem
 import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceMeta
 import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceReader
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -143,6 +145,62 @@ class AppControllerTest {
         h.c.release("mirror"); advanceTimeBy(14_000)
         h.c.release("mirror"); advanceTimeBy(1_001) // too late to put it off
         assertEquals(Connection.None, h.ui.connection)
+    }
+
+    /** Android cuts the network of an app in the background: a try to connect hangs, and fails once the app is back. */
+    private fun FakeReceiverApi.cutOff(): CompletableDeferred<Unit> {
+        val back = CompletableDeferred<Unit>()
+        onEvents = { flow { back.await(); throw IOException("timeout") } }
+        return back
+    }
+
+    @Test fun nobodyThereMeansNoReconnecting() = runTest {
+        val h = h()
+        h.online()
+        h.api.onEvents = { flow { throw IOException("timeout") } }
+        h.c.release("app"); advanceTimeBy(5_000)
+        h.api.drop(); advanceTimeBy(9_000)
+        assertEquals("no try that nobody waits for", 1, h.api.opens)
+        assertTrue(h.ui.connection is Connection.Offline)
+        advanceTimeBy(60_000)
+        assertEquals(Connection.None, h.ui.connection)
+        assertEquals(1, h.api.opens)
+    }
+
+    @Test fun aHolderInTheBackgroundKeepsReconnecting() = runTest {
+        val h = h()
+        h.online()
+        h.c.acquire("mirror"); h.c.release("app"); advanceTimeBy(20_000)
+        h.api.drop(); advanceTimeBy(1_001); runCurrent()
+        assertEquals(Connection.Online, h.ui.connection)
+        assertEquals(2, h.api.opens)
+    }
+
+    @Test fun comingBackReplacesATryFromBefore() = runTest {
+        val api = FakeReceiverApi()
+        val works = api.onEvents
+        val back = api.cutOff()
+        val h = h(api)
+        h.online()
+        h.c.release("app"); advanceTimeBy(10_000)
+        assertEquals(Connection.Connecting, h.ui.connection)
+        api.onEvents = works
+        h.c.acquire("app"); back.complete(Unit); runCurrent()
+        assertEquals("not judged by the old try", Connection.Online, h.ui.connection)
+        assertEquals(2, api.opens)
+        // A second screen leaves the try that is under way alone.
+        val slow = h(FakeReceiverApi().apply { cutOff() })
+        slow.online(); slow.c.acquire("another"); runCurrent()
+        assertEquals(1, slow.api.opens)
+    }
+
+    @Test fun comingBackBetweenTwoTriesConnectsNow() = runTest {
+        val h = h()
+        h.online()
+        h.c.release("app"); h.api.drop(); runCurrent()
+        assertTrue(h.ui.connection is Connection.Offline)
+        h.c.acquire("app"); runCurrent()
+        assertEquals(Connection.Online, h.ui.connection)
     }
 
     @Test fun droppedSocketGoesOfflineAndReconnectsWithBackoff() = runTest {

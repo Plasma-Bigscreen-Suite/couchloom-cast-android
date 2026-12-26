@@ -252,6 +252,7 @@ class ReceiverFlowTest {
 
     @Test fun aMirrorIsFollowedInTheTvsState() {
         trusted()
+        onMain { c.acquire("mirror") }  // as the mirror's service does
         val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
         val gone = CoroutineScope(main).async { c.mirrorGone(id).first() }
         tv.showMirror(id)
@@ -267,6 +268,7 @@ class ReceiverFlowTest {
 
     @Test fun aMirrorThatEndedWhileThePhoneWasAwayIsNoticedOnReturn() {
         trusted()
+        onMain { c.acquire("mirror") }  // as the mirror's service does
         val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
         val gone = CoroutineScope(main).async { c.mirrorGone(id).first() }
         tv.showMirror(id)
