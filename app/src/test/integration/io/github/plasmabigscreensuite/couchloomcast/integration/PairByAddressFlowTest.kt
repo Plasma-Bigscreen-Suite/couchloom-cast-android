@@ -11,6 +11,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -21,6 +22,9 @@ import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
 import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
 import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_DP
+import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_SIDEWAYS_TALL_DP
+import io.github.plasmabigscreensuite.couchloomcast.testing.PHONE_SIDEWAYS
+import io.github.plasmabigscreensuite.couchloomcast.testing.STATUS_BAR_DP
 import io.github.plasmabigscreensuite.couchloomcast.testing.PHONE
 import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
 import io.github.plasmabigscreensuite.couchloomcast.testing.showKeyboard
@@ -82,6 +86,29 @@ class PairByAddressFlowTest {
         val keyboard = rule.onNode(isRoot()).getBoundsInRoot().height - KEYBOARD_DP.dp
         val bottom = rule.onNode(hasText(button) and hasClickAction()).getBoundsInRoot().bottom
         assertTrue("$button ends at $bottom, the keyboard starts at $keyboard", bottom <= keyboard)
+    }
+
+    /** On its side under a tall keyboard: what is typed can be seen, and the button is reached by scrolling. */
+    @Test @Config(qualifiers = PHONE_SIDEWAYS)
+    fun findsTheTvByAddressSidewaysWithoutClosingTheKeyboard() {
+        ac = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN)).setup()
+        rule.waitForIdle()
+        tap("Find your TV")
+        rule.onNode(hasText("Enter TV address") and hasClickAction()).performScrollTo()
+        tap("Enter TV address")
+        val field = rule.onNode(hasSetTextAction())
+        field.performClick()
+        rule.runOnUiThread { ac.get().window.decorView.showKeyboard(KEYBOARD_SIDEWAYS_TALL_DP, STATUS_BAR_DP) }
+        field.performTextInput("${tv.host}:${tv.port}")
+        rule.waitForIdle()
+        // One unit of slack: the keyboard's height is rounded to whole pixels.
+        val keyboard = rule.onNode(isRoot()).getBoundsInRoot().height - KEYBOARD_SIDEWAYS_TALL_DP.dp + 1.dp
+        field.getBoundsInRoot().let { assertTrue("the whole field ($it) is above the keyboard ($keyboard)", it.height >= 56.dp && it.bottom <= keyboard) }
+        val connect = rule.onNode(hasText("Connect") and hasClickAction())
+        connect.performScrollTo()
+        connect.getBoundsInRoot().let { assertTrue("Connect ($it) is above the keyboard ($keyboard)", it.height >= 48.dp && it.bottom <= keyboard) }
+        connect.performClick()
+        eventually("the TV to answer") { ui.pairing is PairingState.Verify }
     }
 
     @Test fun pairsByAddressAndCodeWithoutClosingTheKeyboard() {
