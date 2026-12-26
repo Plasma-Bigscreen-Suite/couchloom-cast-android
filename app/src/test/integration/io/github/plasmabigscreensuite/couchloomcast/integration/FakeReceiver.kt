@@ -145,6 +145,13 @@ class FakeReceiver : AutoCloseable {
         snapshot = JsonObject(snapshot + ("you" to JsonObject(you + ("permissions" to permissions))))
     }
 
+    /** The TV's `mirror` block, null once the mirror ended; the phone hears of it unless its link is down. */
+    @Synchronized fun showMirror(id: String?) {
+        val block: JsonElement = id?.let { buildJsonObject { put("mirror_id", it); put("sender", JsonNull); put("kind", "webrtc"); put("state", "live"); put("width", 1080); put("height", 2400) } } ?: JsonNull
+        snapshot = JsonObject(snapshot + ("mirror" to block))
+        emit("mirror", block)
+    }
+
     /** The commands the TV took, by id. */
     val commandIds: List<String> @Synchronized get() = commands.keys.toList()
 
@@ -341,12 +348,12 @@ class FakeReceiver : AutoCloseable {
     }
 
     /** A change that is not part of the queue: the revision still moves on. */
-    private fun emit(event: String, data: JsonObject) {
+    private fun emit(event: String, data: JsonElement) {
         snapshot = JsonObject(snapshot + ("revision" to JsonPrimitive(revision + 1)))
         send(event, data)
     }
 
-    private fun send(event: String, data: JsonObject) {
+    private fun send(event: String, data: JsonElement) {
         val env = buildJsonObject { put("type", "event"); put("revision", revision); put("event", event); put("data", data) }.toString()
         if (!linkDown) sockets.forEach { it.send(env) }
     }

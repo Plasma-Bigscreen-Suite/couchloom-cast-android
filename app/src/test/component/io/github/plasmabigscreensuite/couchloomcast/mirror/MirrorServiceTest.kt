@@ -7,14 +7,17 @@ import android.content.res.Configuration
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
+import io.github.plasmabigscreensuite.couchloomcast.TEST_PIN
 import io.github.plasmabigscreensuite.couchloomcast.TestApp
 import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
+import io.github.plasmabigscreensuite.couchloomcast.core.EventEnvelope
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCreated
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorLink
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorPlan
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorProfile
+import io.github.plasmabigscreensuite.couchloomcast.core.MirrorState
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorStat
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvStats
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorTvVideo
@@ -165,6 +168,155 @@ class MirrorServiceTest : MirrorServiceBase() {
         // Late events of the ended link change nothing.
         app.transport.listener.connectionState("CONNECTED"); idle()
         assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+    }
+
+    // ---- the TV's state ------------------------------------------------------------------------------------
+
+    /** The TV's state, showing mirror [id] or (null) none. */
+    private fun state(id: String?) {
+        app.api.snapshot = app.api.snapshot.copy(revision = app.api.snapshot.revision + 1, mirror = id?.let { MirrorState(it, state = "live") })
+        app.api.emit(StreamMessage.SnapshotMsg(app.api.snapshot)); idle()
+    }
+
+    private fun shownLive() = launch().also {
+        app.transport.listener.offer(OFFER); idle()
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1"))); idle()
+        app.transport.listener.iceState("CONNECTED"); app.transport.listener.connectionState("CONNECTED"); idle()
+    }
+
+    private fun endedWith(message: String) {
+        assertEquals(MirrorUi(MirrorUi.Phase.FAILED, message, "m-1"), ui.mirror)
+        assertEquals("stop", app.transport.calls.last())
+        assertFalse("the TV has no such mirror any more", app.api.called("mirrorStop"))
+        assertNull("so nothing is said about stopping it", ui.notice)
+    }
+
+    @Test fun aMirrorTheTvNoLongerShowsEndsAtOnce() {
+        app.pair()
+        val c = shownLive()
+        state("m-1")
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        state(null)
+        endedWith(MirrorLink.TV_CLOSED)
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
+    }
+
+    @Test fun theMirrorEventEndsItToo() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.api.emit(StreamMessage.Event(EventEnvelope("event", app.api.snapshot.revision + 1, "mirror", JsonNull))); idle()
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun someoneElsesMirrorIsNotOurs() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        state("mirror")  // how the TV names another phone's mirror
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aStateFromBeforeTheMirrorEndsNothing() {
+        app.pair()
+        launch()
+        state(null)
+        state("mirror")
+        state(null)
+        assertEquals(MirrorUi.Phase.CONNECTING, ui.mirror.phase)
+        app.transport.listener.connectionState("CONNECTED"); idle()
+        // Nor does a TV that never says anything about its mirror.
+        state(null)
+        waitFor(30)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+    }
+
+    @Test fun aMirrorTheTvKeepsOutlivesTheLostControlConnection() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.api.drop(); idle()
+        assertTrue(ui.connection is Connection.Offline)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        waitFor(2)
+        assertEquals(Connection.Online, ui.connection)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        // It is followed as before.
+        state(null)
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aMirrorGoneAfterALostControlConnectionWasALostLink() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.api.snapshot = app.api.snapshot.copy(mirror = null)
+        app.api.drop(); idle()
+        assertEquals("not known yet", MirrorUi.Phase.LIVE, ui.mirror.phase)
+        waitFor(2)
+        endedWith(MirrorLink.LINK_LOST)
+    }
+
+    @Test fun aMirrorTheTvGaveUpWhileNothingArrivedWasALostLink() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.transport.listener.iceState("DISCONNECTED"); idle()
+        waitFor(7)
+        assertEquals("it may recover", MirrorUi.Phase.LIVE, ui.mirror.phase)
+        state(null)
+        endedWith(MirrorLink.LINK_LOST)
+    }
+
+    @Test fun theTvClosesTheVideoLinkBeforeItsStateSaysSo() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        // The order and the longest gap measured on a phone.
+        app.transport.listener.iceState("DISCONNECTED"); idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(41))
+        app.api.emit(StreamMessage.Event(EventEnvelope("event", app.api.snapshot.revision + 1, "mirror", JsonNull))); idle()
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aFailedVideoLinkWaitsForTheTvsNotice() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.transport.listener.iceState("FAILED"); app.transport.listener.connectionState("FAILED"); idle()
+        waitFor(1)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        state(null)
+        endedWith(MirrorLink.TV_CLOSED)
+        waitFor(10)
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aFailedVideoLinkWithoutANoticeIsALostLink() {
+        app.pair()
+        val c = shownLive()
+        state("m-1")
+        app.transport.listener.iceState("DISCONNECTED"); idle()
+        waitFor(4)
+        app.transport.listener.iceState("FAILED"); app.transport.listener.connectionState("FAILED"); idle()
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        waitFor(3)
+        assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+        assertEquals(MirrorLink.LINK_LOST, ui.mirror.message)
+        assertEquals("stop", app.transport.calls.last())
+        assertTrue("the TV may still have it", app.api.called("mirrorStop m-1"))
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
+    }
+
+    @Test fun anotherTvsStateSaysNothingAboutThisMirror() {
+        app.pair()
+        shownLive()
+        state("m-1")
+        app.api.snapshot = app.api.snapshot.copy(tv = app.api.snapshot.tv.copy(id = "tv-bedroom"), mirror = null)
+        app.store.add("tv-bedroom", "Bedroom TV", "192.0.2.11", 8771, TEST_PIN, "d-2", "tok-2"); idle()
+        app.controller.selectTv("tv-bedroom"); idle()
+        assertEquals("tv-bedroom", ui.snapshot!!.tv.id)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
     }
 
     @Test fun aLinkThatFailsSaysHowFarItGot() {
