@@ -1,5 +1,7 @@
 package io.github.plasmabigscreensuite.couchloomcast.core
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -14,4 +16,21 @@ object Fixtures {
 
     /** `GET /api/v1/info` as receivers up to 0.7 answer it: without `capabilities`. */
     fun olderInfo(): JsonObject = JsonObject(response("info.json").jsonObject - "capabilities")
+
+    const val NO_MATCH = "Nothing on this TV matches that"
+
+    /** `POST /api/v1/resolve` when nothing matches: 200, but no preview to send (`preview_id` is null). */
+    fun noMatch(): JsonElement = WireJson.parseToJsonElement(
+        """{"preview_id":null,"candidates":[],"ambiguous":false,
+            "problem":{"code":"no_match","message":"$NO_MATCH","alternatives":["find_in_stremio"]}}""")
+
+    /** [state] as the TV shows it to a phone that may not see what another device plays, has queued first and shows. */
+    fun hidden(state: JsonObject): JsonObject {
+        val queue = state["queue"]!!.jsonObject
+        val items = queue["items"]!!.jsonArray
+        val private = WireJson.parseToJsonElement("""{"private":true}""")
+        val first = WireJson.parseToJsonElement("""{"private":true,"item_id":null}""")
+        return JsonObject(state + mapOf("now_playing" to private, "photos" to private,
+            "queue" to JsonObject(queue + ("items" to JsonArray(listOf(first) + items)))))
+    }
 }

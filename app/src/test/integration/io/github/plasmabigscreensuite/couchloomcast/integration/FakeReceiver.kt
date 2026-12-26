@@ -117,6 +117,9 @@ class FakeReceiver : AutoCloseable {
         commands[id] = JsonObject(commands.getValue(id) + ("revision" to JsonPrimitive(revision)))
     }
 
+    /** Another device plays, queues and shows photos in a private session. */
+    @Synchronized fun hideFromPhone() { snapshot = Fixtures.hidden(snapshot) }
+
     /** A phone paired earlier, with [token]. */
     @Synchronized fun trust(token: String) { tokens += token }
 

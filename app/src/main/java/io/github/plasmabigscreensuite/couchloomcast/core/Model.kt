@@ -78,9 +78,10 @@ data class Volume(
 
 @Serializable
 data class NowPlaying(
-    val itemId: String,
+    /** Blank, like [status], when [private]: then the receiver sends nothing else. */
+    val itemId: String = "",
     val commandId: String? = null,
-    val status: String,
+    val status: String = "",
     val media: Media? = null,
     val player: PlayerRef? = null,
     val sender: Sender? = null,
@@ -97,14 +98,17 @@ data class NowPlaying(
 
 @Serializable
 data class QueueItem(
-    val itemId: String,
+    /** Blank when [private]: such an item can't be named to the TV. */
+    val itemId: String = "",
     val commandId: String? = null,
     val status: String = "queued",
-    val media: Media,
+    val media: Media = Media("private", title = "Private"),
     val player: PlayerRef? = null,
     val sender: Sender? = null,
     val addedAt: String? = null,
     val can: List<String> = emptyList(),
+    /** Set when another device's private session is redacted for this viewer; then nothing else is sent. */
+    val private: Boolean = false,
 )
 
 @Serializable
@@ -126,8 +130,9 @@ data class CastRequest(
     val defaultAction: String = "queue",
 )
 
+/** [id] and [title] are null for photos chosen one by one rather than as an album. */
 @Serializable
-data class Album(val id: String, val title: String, val count: Int = 0)
+data class Album(val id: String? = null, val title: String? = null, val count: Int = 0)
 
 @Serializable
 data class PhotoItem(
@@ -181,7 +186,8 @@ data class TransferState(
 data class HistoryRow(
     val historyId: String,
     val at: String,
-    val title: String,
+    /** The receiver has no title for some casts; they are called what the app calls any cast. */
+    val title: String = "Cast",
     val player: String? = null,
     val detail: String? = null,
     val artwork: String? = null,
@@ -282,7 +288,8 @@ data class Candidate(
 
 @Serializable
 data class ResolveResponse(
-    val previewId: String,
+    /** Null when there is no candidate: there is nothing to send, and [problem] says why. */
+    val previewId: String? = null,
     val candidates: List<Candidate> = emptyList(),
     val ambiguous: Boolean = false,
     val problem: ProblemInfo? = null,
