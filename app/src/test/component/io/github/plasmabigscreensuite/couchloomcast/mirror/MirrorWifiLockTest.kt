@@ -81,11 +81,33 @@ class MirrorWifiLockTest : MirrorServiceBase() {
             assertEquals(name, 1, held)
             end(c); idle()
             assertEquals(name, 0, held)
+            // A failed link waits for the TV's reason before the mirror ends: the lock is long gone, and stays so.
+            waitFor(6)
+            assertEquals(name, 0, held)
             // Late news of the ended link takes no new lock.
             connect()
             assertEquals(name, 0, held)
         }
         assertEquals(ends.size, wifi.asked.size)
+    }
+
+    /** A failed link streams nothing while the phone waits for the TV's reason, but it may still come back. */
+    @Test fun aLinkThatComesBackTakesTheLockAgain() {
+        app.pair()
+        live()
+        app.transport.listener.iceState("DISCONNECTED"); idle()
+        assertEquals("a short gap keeps it", 1, held)
+        app.transport.listener.iceState("FAILED"); idle()
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        assertEquals("nothing streams", 0, held)
+        app.transport.listener.iceState("CONNECTED"); app.transport.listener.connectionState("CONNECTED"); idle()
+        assertEquals(1, held)
+        assertEquals("taken once more, not twice", 2, wifi.asked.size)
+        waitFor(10)
+        assertEquals("the wait is over", MirrorUi.Phase.LIVE, ui.mirror.phase)
+        assertEquals(1, held)
+        app.transport.listener.revoked(); idle()
+        assertEquals(0, held)
     }
 
     @Test fun aMirrorThatNeverConnectsTakesNoLock() {

@@ -182,9 +182,12 @@ class MirrorService : Service() {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
             }
             is MirrorLink.Step.Wait -> {
+                // Nothing streams, so nothing needs the lock while the phone waits for the TV's reason.
+                wifiLock.release()
                 lostJob?.cancel()
                 lostJob = scope.launch { delay(step.ms); apply(link?.lost()) }
             }
+            MirrorLink.Step.Resumed -> { lostJob?.cancel(); wifiLock.acquire() }
             is MirrorLink.Step.End -> finish(step.message)
             null -> {}
         }
