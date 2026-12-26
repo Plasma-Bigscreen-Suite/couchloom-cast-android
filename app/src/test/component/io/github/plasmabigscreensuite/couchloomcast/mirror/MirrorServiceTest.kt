@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.plasmabigscreensuite.couchloomcast.MainActivity
 import io.github.plasmabigscreensuite.couchloomcast.TestApp
+import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCapabilities
 import io.github.plasmabigscreensuite.couchloomcast.core.MirrorCreated
@@ -244,6 +245,72 @@ class MirrorServiceTest : MirrorServiceBase() {
         app.transport.listener.contentSize(2400, 1080); idle()
         app.transport.listener.offer(OFFER); idle()
         assertEquals(1, app.transport.calls.count { it.startsWith("resize") || it == "stop" })
+    }
+
+    /** The app is on screen; then it is not, and only a mirror may keep the connection past the grace period. */
+    private fun show() = app.controller.acquire("app")
+    private fun hide() { app.controller.release("app"); waitFor(16) }
+    private fun inUse() = app.controller.updateBlocker(manual = false) != null
+
+    /** [stray] is a service without a session. It must not take the connection from whoever holds it. */
+    private fun mirrorOutlivesTheScreenAfter(stray: () -> Unit) {
+        app.pair()
+        show(); idle()
+        stray(); idle()
+        assertTrue("the screen still holds the connection", inUse())
+        waitFor(16)
+        assertEquals(Connection.Online, ui.connection)
+        val c = launch()
+        app.transport.listener.offer(OFFER); idle()
+        app.api.emit(StreamMessage.MirrorSignal(answer("m-1"))); idle()
+        app.transport.listener.connectionState("CONNECTED"); idle()
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        hide()
+        assertEquals("the mirror holds the connection by itself", Connection.Online, ui.connection)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        // And lets go of it once, although it is both stopped and destroyed.
+        show()
+        app.transport.listener.revoked(); idle(); c.destroy(); idle()
+        assertTrue(inUse())
+        hide()
+        assertEquals(Connection.None, ui.connection)
+    }
+
+    @Test fun aServiceAndroidRestartsWithoutConsentLeavesTheConnectionAlone() = mirrorOutlivesTheScreenAfter {
+        // After a crash the new process gets the service back, with no intent: a consent is used once.
+        val c = Robolectric.buildService(MirrorService::class.java).create()
+        assertEquals(android.app.Service.START_NOT_STICKY, c.get().onStartCommand(null, 0, 1))
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
+        c.destroy()
+        assertEquals(0, app.transport.created)
+    }
+
+    @Test fun aServiceWithoutASessionDoesNotEndTheOneBeingStarted() {
+        val c = Robolectric.buildService(MirrorService::class.java).create()
+        c.get().onStartCommand(null, 0, 1)
+        app.controller.mirrorPhase(MirrorUi.Phase.AWAITING_CONSENT)
+        c.destroy()
+        assertEquals(MirrorUi.Phase.AWAITING_CONSENT, ui.mirror.phase)
+    }
+
+    @Test fun aStopWithoutASessionLeavesTheConnectionAlone() = mirrorOutlivesTheScreenAfter {
+        val c = launch(Intent(app, MirrorService::class.java).setAction(MirrorService.ACTION_STOP))
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
+        c.destroy()
+        assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
+    }
+
+    @Test fun aStartThatReachesAnEndedServiceHoldsNothingOnceItIsDestroyed() {
+        app.pair()
+        val c = launch()
+        app.transport.listener.revoked(); idle()
+        // Android had this start on its way when the service stopped itself.
+        c.startCommand(0, 2); idle()
+        assertEquals("no second capture", 1, app.transport.created)
+        c.destroy(); waitFor(16)
+        assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
+        assertFalse(inUse())
+        assertEquals(Connection.None, ui.connection)
     }
 
     @Test fun destroyingALiveSessionStopsIt() {

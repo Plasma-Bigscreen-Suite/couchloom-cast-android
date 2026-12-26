@@ -5,6 +5,7 @@ import android.app.Application
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -43,8 +44,11 @@ import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** The two calls libwebrtc's audio input makes to its native side: here they end in this test. */
 @Implements(className = "org.webrtc.audio.WebRtcAudioRecord")
@@ -79,7 +83,37 @@ class ShadowPeer {
         added = init; return Shadow.newInstanceOf(RtpTransceiver::class.java)
     }
 
-    companion object { var added: RtpTransceiver.RtpTransceiverInit? = null }
+    @Implementation fun setAudioRecording(on: Boolean) { recording!!(on) }
+
+    companion object {
+        var added: RtpTransceiver.RtpTransceiverInit? = null
+        /** What the native side does with [setAudioRecording]. */
+        var recording: ((Boolean) -> Unit)? = null
+    }
+}
+
+/**
+ * As Android, a released record throws when its timestamp is read (Robolectric's does not).
+ * libwebrtc's reader does that after every read; a test can hold it right there.
+ */
+class RecordTimestamps : Interceptor(MethodRef(AudioRecord::class.java, "getTimestamp")) {
+    override fun handle(signature: MethodSignature): Function<Any, Any> =
+        Function { _, record, args -> read(record as AudioRecord, args[0] as AudioTimestamp, args[1] as Int) }
+    override fun getMethodHandle(name: String, type: MethodType): MethodHandle =
+        MethodHandles.lookup().findStatic(RecordTimestamps::class.java, "read", type)
+
+    companion object {
+        @Volatile var hold: CountDownLatch? = null
+        @Volatile var reached = CountDownLatch(1)
+
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun read(record: AudioRecord, timestamp: AudioTimestamp, timebase: Int): Int {
+            hold?.let { reached.countDown(); it.await(5, TimeUnit.SECONDS) }
+            check(record.state == AudioRecord.STATE_INITIALIZED) { "Unable to retrieve AudioRecord pointer for getTimestamp()" }
+            return AudioRecord.SUCCESS
+        }
+    }
 }
 
 @Implements(RtpTransceiver::class)
@@ -101,7 +135,7 @@ class ShadowTrack {
  * array, which is so on Android and never on the JVM, so there it gets a heap buffer.
  */
 class LibwebrtcRunner(test: Class<*>) : RobolectricTestRunner(test) {
-    override fun findInterceptors(): Collection<Interceptor> = super.findInterceptors() + BackedBuffers()
+    override fun findInterceptors(): Collection<Interceptor> = super.findInterceptors() + BackedBuffers() + RecordTimestamps()
 }
 
 /** Robolectric makes its own instance inside the sandbox, so this is a class with an empty constructor. */
@@ -127,7 +161,21 @@ class WebRtcAudioRecordTest {
     private val input get() = (sender.deviceModule() as JavaAudioDeviceModule).audioInput
     private val built get() = ShadowRecordBuilder.built
 
+    @Volatile private var broken = false
+    /** Uncaught exceptions of any thread: on a phone each one ends the app. */
+    private val crashes = CopyOnWriteArrayList<Throwable>()
+    private val handler = Thread.getDefaultUncaughtExceptionHandler()
+    private val recordingCalls = CopyOnWriteArrayList<Boolean>()
+
     @Before fun reset() {
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> crashes += e }
+        RecordTimestamps.hold = null
+        RecordTimestamps.reached = CountDownLatch(1)
+        // As libwebrtc's native side: only a running recording is stopped, before the call returns.
+        ShadowPeer.recording = { on ->
+            recordingCalls += on
+            if (!on && ReflectionHelpers.getField<Any?>(input, "audioThread") != null) call("stopRecording")
+        }
         ShadowRecordBuilder.reset()
         ShadowWebRtcAudioRecord.delivered.clear()
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
@@ -136,6 +184,7 @@ class WebRtcAudioRecordTest {
             object : ShadowAudioRecord.AudioRecordSource {
                 override fun readInDirectBuffer(buffer: ByteBuffer, size: Int, blocking: Boolean): Int {
                     Thread.sleep(2)
+                    if (broken) return AudioRecord.ERROR_INVALID_OPERATION
                     buffer.duplicate().apply { rewind() }.put(ByteArray(size) { 7 })
                     return size
                 }
@@ -143,7 +192,14 @@ class WebRtcAudioRecordTest {
         }
     }
 
-    @After fun end() { source.stop(); ShadowAudioRecord.clearSource() }
+    @After fun end() {
+        RecordTimestamps.hold?.countDown()
+        sender.stop(); sender.dispose()
+        ShadowAudioRecord.clearSource()
+        Thread.setDefaultUncaughtExceptionHandler(handler)
+    }
+
+    private fun attach() = sender.attach(Shadow.newInstanceOf(PeerConnectionFactory::class.java), Shadow.newInstanceOf(PeerConnection::class.java), "couchloom-mirror")
 
     // What libwebrtc's native side calls when the TV took the audio, and when the peer connection closes.
     private fun init(rate: Int = 48_000, channels: Int = 2): Int = ReflectionHelpers.callInstanceMethod(input, "initRecording",
@@ -180,17 +236,53 @@ class WebRtcAudioRecordTest {
     }
 
     @Test fun stopEndsTheCaptureEvenBeforeThePeerConnectionCloses() {
-        source.start(projection()); init(); call("startRecording"); next()
+        source.start(projection()); attach(); init(); call("startRecording"); next()
         sender.stop()
+        assertEquals("libwebrtc's reader has ended", 0, recorderThreads())
         assertEquals(AudioRecord.STATE_UNINITIALIZED, built.single().record.state)
-        val end = System.currentTimeMillis() + 5_000
-        while (recorderThreads() > 0 && System.currentTimeMillis() < end) Thread.sleep(5)
-        assertEquals("libwebrtc's reader stopped by itself", 0, recorderThreads())
         assertEquals("a stop is not a failure", 0, failures)
-        assertTrue(call("stopRecording"))
         // Nothing can start again without a new session.
         assertEquals(-1, init())
         assertEquals(1, built.size)
+        assertEquals(0, failures)
+        // The transport stops it once more, and then lets go of everything.
+        sender.stop(); sender.dispose(); sender.stop(); sender.dispose()
+        assertEquals("libwebrtc is told once, while its peer connection exists", listOf(false), recordingCalls)
+        assertTrue(crashes.isEmpty())
+    }
+
+    /** Released under the reader, the record made it throw between a read and its timestamp, which ended the app. */
+    @Test fun stopNeverTakesTheRecordAwayFromLibwebrtcsReader() {
+        source.start(projection()); attach(); init(); call("startRecording"); next()
+        val hold = CountDownLatch(1).also { RecordTimestamps.hold = it }
+        assertTrue(RecordTimestamps.reached.await(5, TimeUnit.SECONDS))
+        // The reader is between the two now.
+        val stopping = thread { sender.stop() }
+        stopping.join(300)
+        val stateWhileRead = built.single().record.state
+        hold.countDown()
+        stopping.join(5_000)
+        val end = System.currentTimeMillis() + 5_000
+        while (recorderThreads() > 0 && System.currentTimeMillis() < end) Thread.sleep(5)
+        assertEquals(emptyList<Throwable>(), crashes)
+        assertEquals("kept while it is read", AudioRecord.STATE_INITIALIZED, stateWhileRead)
+        assertEquals("released once the reader has ended", AudioRecord.STATE_UNINITIALIZED, built.single().record.state)
+        assertEquals(0, recorderThreads())
+        assertEquals(0, failures)
+    }
+
+    @Test fun aRecordLibwebrtcNeverTookIsReleasedAtOnce() {
+        source.start(projection()); attach()
+        sender.stop()
+        assertEquals(AudioRecord.STATE_UNINITIALIZED, built.single().record.state)
+    }
+
+    @Test fun aRecordLibwebrtcTookButNeverStartedIsReleasedInTheEnd() {
+        source.start(projection()); attach(); init()
+        sender.stop()
+        assertEquals("libwebrtc may still use it", AudioRecord.STATE_INITIALIZED, built.single().record.state)
+        sender.dispose()
+        assertEquals(AudioRecord.STATE_UNINITIALIZED, built.single().record.state)
     }
 
     @Test fun switchedOffThePhoneSendsSilence() {
@@ -242,11 +334,15 @@ class WebRtcAudioRecordTest {
 
     @Test fun aCaptureThatBreaksIsReported() {
         source.start(projection()); init(); call("startRecording"); next()
-        built.single().record.release()  // Android took it away
+        broken = true  // Android took it away
         val end = System.currentTimeMillis() + 5_000
         while (failures == 0 && System.currentTimeMillis() < end) Thread.sleep(5)
         assertEquals(1, failures)
-        call("stopRecording")
+        // The session drops the audio and goes on with the picture.
+        attach(); sender.stop()
+        assertEquals(0, recorderThreads())
+        assertEquals(1, failures)
+        assertTrue(crashes.isEmpty())
     }
 
     @Test fun theTrackIsSendOnlyOpusWithoutVoiceProcessing() {

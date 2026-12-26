@@ -112,8 +112,8 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         handleIntent(intent)
     }
 
-    override fun onStart() { super.onStart(); controller.acquire() }
-    override fun onStop() { controller.release(); discovery.stop(); super.onStop() }
+    override fun onStart() { super.onStart(); controller.acquire(this) }
+    override fun onStop() { controller.release(this); discovery.stop(); super.onStop() }
 
     private fun routeFor(i: Intent?): String? = when (i?.action) {
         ACTION_OPEN_REMOTE -> "remote"
