@@ -143,7 +143,7 @@ class NavHarness(private val rule: ComposeContentTestRule, snapshot: Snapshot = 
                updates: UpdateControls? = null) {
         if (paired) pair()
         c = AppController(scope, store, settings, ItemReader(), { "Alex’s Pixel" }) { e, seen -> seen(PIN); others[e.host] ?: api }
-        if (online) c.acquire()
+        if (online) c.acquire("app")
         rule.setContent {
             val providers = listOfNotNull(LocalFakeInsets provides PaddingValues(0.dp), LocalImmediateArtwork provides anyArtwork,
                 camera?.let { LocalQrCamera provides it })

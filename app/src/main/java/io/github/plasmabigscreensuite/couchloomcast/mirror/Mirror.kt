@@ -100,6 +100,8 @@ class MirrorService : Service() {
     private var watching: Job? = null
     private var connection: String? = null
     private var sample: MirrorSample? = null
+    /** This instance was started with a consent, so there is something to end. */
+    private var began = false
     private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -107,20 +109,28 @@ class MirrorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { finish(null); return START_NOT_STICKY }
         val result = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_RESULT, Intent::class.java) }
+        // Also how Android brings the service back after a crash. A consent is good for one capture,
+        // so there is nothing to go on with.
         if (result == null) { stopSelf(); return START_NOT_STICKY }
+        began = true
         // Must be in the foreground with type mediaProjection before the projection is created.
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification("Connecting to your TV…"),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
         val app = application as CouchloomApplication
         val controller = app.controller
-        controller.acquire()
+        controller.acquire(this)
         controller.mirrorPhase(MirrorUi.Phase.CONNECTING)
         scope.launch {
             val sound = MirrorAudioSession(controller, app.newMirrorAudio(this@MirrorService) { audio?.failed() }, scope).also { audio = it }
             var refusal = "The TV couldn’t start mirroring. Nothing was captured."
             val session = sound.create(app.encoders, note = { Log.w(TAG, it) }) { refusal = it }
             // Stopped while the TV was answering: it must not wait for a phone that is gone.
-            if (stopped) { sound.stop(); session?.let { controller.mirrorStopRemote(it.id) }; return@launch }
+            if (stopped) {
+                sound.stop()
+                session?.let { controller.mirrorStopRemote(it.id) }
+                controller.mirrorPhase(MirrorUi.Phase.STOPPED)
+                return@launch
+            }
             if (session == null) { finish(refusal); return@launch }
             val id = session.id
             mirrorId = id
@@ -256,13 +266,15 @@ class MirrorService : Service() {
         transport?.stop(); transport = null
         mirrorId?.let { controller.mirrorStopRemote(it) }
         controller.mirrorPhase(if (failure != null) MirrorUi.Phase.FAILED else MirrorUi.Phase.STOPPED, failure)
-        controller.release()
+        controller.release(this)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        finish(null)
+        if (began) finish(null)
+        // A start that came after the end took a hold again.
+        (application as CouchloomApplication).controller.release(this)
         scope.cancel()
         super.onDestroy()
     }

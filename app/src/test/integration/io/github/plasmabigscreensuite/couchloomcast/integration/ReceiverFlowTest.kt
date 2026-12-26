@@ -80,7 +80,7 @@ class ReceiverFlowTest {
         assertEquals("7KQ4-MXD2", (ui.pairing as PairingState.Waiting).confirmCode)
         tv.approve()
         eventually("pairing to finish and the socket to open") { ui.connection == Connection.Online }
-        onMain { c.acquire() }
+        onMain { c.acquire("app") }
     }
 
     @Test fun pairCastReconnectConflictTransferMirrorAndRevoke() {

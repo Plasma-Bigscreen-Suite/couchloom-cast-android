@@ -16,18 +16,23 @@ interface MirrorAudioSource {
     /** Stops or resumes sending the sound within the session, without a new offer. */
     fun setEnabled(enabled: Boolean)
 
-    /** Ends the capture and releases everything it holds. */
+    /**
+     * Ends the capture. A record libwebrtc's thread may still read stays until that thread has ended:
+     * libwebrtc releases it then, and [dispose] whatever is left.
+     */
     fun stop()
+
+    /** Releases everything still held. Only after the peer connection is closed. */
+    fun dispose()
 }
 
 /**
  * [MirrorAudioSource] plus what the transport needs to put it in its peer connection. In order:
  * [deviceModule] goes to the factory's builder, [start] once the projection exists, [attach] (only
- * when [start] said yes) before the offer, [stop] first when the session ends and [dispose] after
- * the peer connection is closed.
+ * when [start] said yes) before the offer, [stop] first when the session ends (or earlier, when
+ * only the audio ends) and [dispose] after the peer connection is closed.
  */
 interface MirrorAudioSender : MirrorAudioSource {
     fun deviceModule(): AudioDeviceModule
     fun attach(factory: PeerConnectionFactory, peer: PeerConnection, streamId: String)
-    fun dispose()
 }

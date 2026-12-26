@@ -15,7 +15,7 @@ import org.webrtc.audio.JavaAudioDeviceModule
 /**
  * Sends [capture] as one Opus track in the mirror's own peer connection: 48 kHz stereo, with
  * libwebrtc's voice processing off so music is left alone. libwebrtc starts reading only when the
- * TV's answer takes the audio, and its thread ends with the peer connection.
+ * TV's answer takes the audio, and its thread ends in [stop], before the peer connection does.
  *
  * [onFailed] is called on libwebrtc's threads when the capture breaks during a session.
  */
@@ -27,6 +27,7 @@ class WebRtcAudioSender(
     private var module: JavaAudioDeviceModule? = null
     private var source: AudioSource? = null
     private var track: AudioTrack? = null
+    private var peer: PeerConnection? = null
     private var enabled = true
     @Volatile private var stopped = false
 
@@ -41,6 +42,7 @@ class WebRtcAudioSender(
         .createAudioDeviceModule().also { module = it }
 
     override fun attach(factory: PeerConnectionFactory, peer: PeerConnection, streamId: String) {
+        this.peer = peer
         val s = factory.createAudioSource(MediaConstraints().apply { VOICE_PROCESSING.forEach { mandatory += MediaConstraints.KeyValuePair(it, "false") } }).also { source = it }
         val t = factory.createAudioTrack("audio", s).also { track = it }
         // The same stream id as the picture's track, so the TV keeps the two in step.
@@ -57,12 +59,21 @@ class WebRtcAudioSender(
         capture.setEnabled(enabled)
     }
 
-    override fun stop() { stopped = true; capture.stop() }
+    /**
+     * First no new records, then libwebrtc ends its recording: it tells its thread to stop, waits
+     * for it and releases the record, all before [PeerConnection.setAudioRecording] returns.
+     */
+    override fun stop() {
+        stopped = true
+        capture.stop()
+        peer?.setAudioRecording(false); peer = null
+    }
 
     override fun dispose() {
         track?.dispose(); track = null
         source?.dispose(); source = null
         module?.release(); module = null
+        capture.dispose()
     }
 
     private val errors = object : JavaAudioDeviceModule.AudioRecordErrorCallback {
@@ -72,7 +83,7 @@ class WebRtcAudioSender(
     }
 
     private fun failed(message: String?) {
-        // stop() takes the record away under libwebrtc's reader, which reports that too.
+        // After stop() libwebrtc may still ask for a record, and reports that it gets none.
         if (stopped) return
         Log.w(TAG, "audio capture failed: $message")
         onFailed()
