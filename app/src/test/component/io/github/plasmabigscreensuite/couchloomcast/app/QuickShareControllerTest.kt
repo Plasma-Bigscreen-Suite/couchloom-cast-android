@@ -117,7 +117,7 @@ class QuickShareControllerTest {
 
     @Test fun anAlreadyOpenConnectionIsReused() = runTest {
         val h = h()
-        h.c.acquire(); runCurrent()
+        h.c.acquire("app"); runCurrent()
         h.share(netflix)
         assertEquals(QuickShareUi.Phase.SENT, h.q.phase)
         assertEquals(1, h.api.opens)
