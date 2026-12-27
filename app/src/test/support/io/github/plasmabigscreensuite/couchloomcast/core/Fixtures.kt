@@ -24,6 +24,18 @@ object Fixtures {
         """{"preview_id":null,"candidates":[],"ambiguous":false,
             "problem":{"code":"no_match","message":"$NO_MATCH","alternatives":["find_in_stremio"]}}""")
 
+    const val NO_APP = "No installed app on this TV can open this"
+
+    /** `POST /api/v1/resolve` for a match no app on the TV can open: it is listed without players and so without actions. */
+    fun noApp(): JsonElement {
+        val r = response("resolve-matched.json").jsonObject
+        val none = JsonArray(emptyList())
+        return JsonObject(r + mapOf(
+            "candidates" to JsonArray(r["candidates"]!!.jsonArray.map { JsonObject(it.jsonObject + mapOf("players" to none, "actions" to none)) }),
+            "problem" to WireJson.parseToJsonElement("""{"code":"player_missing","message":"$NO_APP","alternatives":["mirror"]}"""),
+        ))
+    }
+
     /** [state] as the TV shows it to a phone that may not see what another device plays, has queued first and shows. */
     fun hidden(state: JsonObject): JsonObject {
         val queue = state["queue"]!!.jsonObject

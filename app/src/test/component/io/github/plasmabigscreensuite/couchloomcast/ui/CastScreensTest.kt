@@ -252,6 +252,26 @@ class CastScreensTest {
         rule.onNodeWithText("Add to queue").assertDoesNotExist()
     }
 
+    /** The TV lists no action for it either, but that is no question of permission. */
+    @Test fun previewWithoutAnAppSaysSo() {
+        val c = resolved.copy(players = emptyList(), actions = emptyList())
+        var m by mutableStateOf(model(c, interrupt = "play_now", player = null))
+        rule.show { PreviewScreen(m) }
+        fun saysSo() {
+            rule.onNodeWithText("No installed app on Living Room TV can open this. Nothing was sent.").assertIsDisplayed()
+            rule.onNodeWithText("Phone permissions", substring = true).assertDoesNotExist()
+            for (action in listOf("Play now", "Ask on TV", "Add to queue")) rule.onNodeWithText(action).assertDoesNotExist()
+        }
+        saysSo()
+        // Changing the permission would not help.
+        m = model(c, interrupt = "block", player = null)
+        saysSo()
+        // With an app, no action does mean no permission.
+        m = model(resolved.copy(actions = emptyList()), interrupt = "ask")
+        rule.onNodeWithText("Phone permissions", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("No installed app", substring = true).assertDoesNotExist()
+    }
+
     @Test fun previewOfALiveStreamHasNoStartTime() {
         val live = resolved.copy(media = alpine.copy(live = true, duration = null))
         rule.show { PreviewScreen(model(live)) }

@@ -97,4 +97,18 @@ class AppNavShareTest {
         assertEquals(1, h.ui.commands.single().body.candidate)
         assertEquals("browser", h.ui.commands.single().body.player)
     }
+
+    @Test fun aChoiceNoAppCanOpenKeepsTheReasonOnTheNextStep() {
+        h.api.onResolve = { WireJson.decodeFromJsonElement<ResolveResponse>(Fixtures.noApp()) }
+        h.launch(host)
+        h.c.previewLink(h.tvId, "https://www.imdb.com/title/tt0111161/")
+        h.go(Routes.PREVIEW)
+        rule.onNodeWithText(Fixtures.NO_APP).assertExists()
+        rule.onNode(hasContentDescription("Choose Alpine Light")).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("No compatible player").assertExists()
+        rule.onNodeWithText("No installed app on Living Room TV can open this. Nothing was sent.").assertExists()
+        rule.onNodeWithText("Phone permissions", substring = true).assertDoesNotExist()
+        assertTrue(h.api.calls.none { it.startsWith("command ") })
+    }
 }
