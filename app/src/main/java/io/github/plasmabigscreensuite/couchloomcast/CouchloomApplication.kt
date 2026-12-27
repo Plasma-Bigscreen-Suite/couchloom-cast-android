@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Settings as AndroidSettings
 import android.util.LruCache
+import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.plasmabigscreensuite.couchloomcast.app.AppController
@@ -81,7 +82,8 @@ open class CouchloomApplication : Application() {
     // The platform edges, replaced in tests: the Keystore exists only on a device, and the TV is a
     // local fake receiver there.
     protected open fun newSealer(): TokenSealer = KeystoreSealer()
-    protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi = CastApi(endpoint, onPinSeen)
+    protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi =
+        CastApi(endpoint, onPinSeen) { Log.w("CouchloomMirror", it) }
     open val encoders: EncoderAbility by lazy { PhoneEncoders() }
     open fun newMirrorTransport(context: Context, audio: MirrorAudioSender): MirrorTransport = WebRtcMirrorTransport(context, audio)
     open fun newMirrorAudio(context: Context, onFailed: () -> Unit): MirrorAudioSender = WebRtcAudioSender(context, PlaybackAudioSource(context), onFailed)
