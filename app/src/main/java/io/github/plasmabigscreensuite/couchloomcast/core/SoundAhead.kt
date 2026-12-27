@@ -13,7 +13,7 @@ data class SoundReading(val taken: Long, val heard: Long, val heardAt: Long, val
  * `sound_ahead` (CONTRACT section 10): by how much the stamps on a mirror's sound are earlier than
  * those on its picture. Android hands captured sound over as the mixer takes it, but players show
  * a picture when its sound is heard, one output delay later. So the sound runs ahead by the output
- * delay, which is measured, less what the rest of the path takes back, [REST], which is assumed.
+ * delay, which is measured, less what the rest of the path takes back, [REST], which was measured on one model.
  */
 object SoundAhead {
     const val RATE = 48_000
@@ -22,12 +22,12 @@ object SoundAhead {
     const val LOOKS = 24
 
     /**
-     * Seconds; an estimate, not a measurement: about 40 ms until captured sound can be read (two
-     * mixer blocks of 20 ms) and 5 ms for reading it in pieces of 10, plus 20 ms because libwebrtc
-     * stamps an Opus packet when it is complete, less 20 ms from drawing a picture to its stamp.
-     * To correct it, compare the logged output delay with a flash and beep (docs/DEVICE-CHECKS.md, D6J).
+     * Seconds from the mixer to the stamp on the sound (capture, reading, a whole Opus packet), less
+     * those from drawing a picture to its stamp. Found on a Pixel 10, its own speaker, 2026-12-27:
+     * an output delay of 158 ms, and stamps 71 ms apart by a flash and a beep (53 to 75 in five
+     * runs). Assumed for other phones; docs/DEVICE-CHECKS.md, D6J, says how to find it.
      */
-    const val REST = 0.045
+    const val REST = 0.087
 
     private const val LIMIT = 0.5
     private const val STEADY = 0.025

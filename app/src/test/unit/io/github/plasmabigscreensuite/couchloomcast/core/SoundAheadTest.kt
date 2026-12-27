@@ -34,6 +34,11 @@ class SoundAheadTest {
         assertEquals("a phone that is quicker to play than to capture", -0.02, SoundAhead.of(SoundAhead.REST - 0.02)!!, 0.0)
     }
 
+    /** Output delays a Pixel 10 gave at six starts, its own speaker; its stamps are about 71 ms apart. */
+    @Test fun aPixel10SaysWhatWasMeasuredOnIt() {
+        for (delay in listOf(0.1580, 0.1562, 0.1568, 0.1604, 0.1597, 0.1658)) assertEquals("$delay", 0.071, SoundAhead.of(delay)!!, 0.010)
+    }
+
     @Test fun nothingOutsideTheContractsRangeIsSaid() {
         assertEquals(0.5, SoundAhead.of(SoundAhead.REST + 0.5)!!, 0.0)
         assertNull(SoundAhead.of(SoundAhead.REST + 0.502))
