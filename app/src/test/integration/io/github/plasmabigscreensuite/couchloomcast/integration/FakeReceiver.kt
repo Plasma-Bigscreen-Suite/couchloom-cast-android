@@ -32,6 +32,7 @@ import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A receiver on loopback that speaks the contract's wire format: real TLS with its own self-signed key, JSON
@@ -96,6 +97,20 @@ class FakeReceiver : AutoCloseable {
 
     /** The bodies of the mirror requests, refused ones too. */
     val mirrorRequests = CopyOnWriteArrayList<JsonObject>()
+
+    /** The mirrors the TV started, by the command that asked: a repeated command gets the same one, as on the TV. */
+    private val mirrors = LinkedHashMap<String, String>()
+    val mirrorIds: List<String> @Synchronized get() = mirrors.values.toList()
+
+    /** How many of the next mirror requests lose their connection: before the TV has them, or with its answer. */
+    val mirrorsCut = AtomicInteger()
+    val mirrorAnswersCut = AtomicInteger()
+
+    /** The TV closes the connection behind each answer to this path, without saying so in the answer. */
+    @Volatile var hangsUpAfter: String? = null
+
+    /** How many of the next answers to a command are lost: the TV has the command, the phone can't know. */
+    val commandAnswersCut = AtomicInteger()
 
     /** What `/api/v1/resolve` answers with instead of a fixture. */
     @Volatile var resolveBody: JsonElement? = null
@@ -170,7 +185,12 @@ class FakeReceiver : AutoCloseable {
 
     private fun fixture(name: String) = Fixtures.response(name)
 
-    private fun handle(r: RecordedRequest): MockResponse {
+    private val cut = SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)
+
+    private fun handle(r: RecordedRequest): MockResponse =
+        answer(r).let { if (r.url.encodedPath == hangsUpAfter) it.newBuilder().onResponseEnd(cut).build() else it }
+
+    private fun answer(r: RecordedRequest): MockResponse {
         val path = r.url.encodedPath
         log += "${r.method} $path"
         val body = r.body?.utf8()?.takeIf { it.isNotBlank() && r.headers["Content-Type"]?.startsWith("application/json") == true }
@@ -237,7 +257,8 @@ class FakeReceiver : AutoCloseable {
             ok(buildJsonObject { put("transfer_id", "t-1"); put("chunk", 65536) })
         }
         path == "/api/v1/transfers/t-1" && r.method == "PUT" -> put(r)
-        path == "/api/v1/mirror" -> mirror(body!!)
+        path == "/api/v1/mirror" && mirrorsCut.getAndDecrement() > 0 -> MockResponse.Builder().onResponseStart(cut).build()
+        path == "/api/v1/mirror" -> mirror(body!!).let { if (mirrorAnswersCut.getAndDecrement() > 0) it.newBuilder().onResponseStart(cut).build() else it }
         path == "/api/v1/mirror/m-1/stats" && mirrorCapabilities != null -> ok(buildJsonObject {
             put("connection", "connected"); put("since", 3.5)
             put("video", buildJsonObject { put("codec", "H264"); put("presented_fps", 29.8); put("jitter", JsonNull) })
@@ -253,7 +274,8 @@ class FakeReceiver : AutoCloseable {
         mirrorRefusal?.let { (http, code, message) -> return error(http, code, message) }
         // It plays the sound only when the phone asked for it and it can.
         val audio = b["audio"]?.jsonPrimitive?.content == "true" && mirrorCapabilities?.get("audio")?.jsonPrimitive?.content == "true"
-        return ok(buildJsonObject { put("mirror_id", "m-1"); if (mirrorCapabilities != null) put("audio", audio) })
+        val id = mirrors.getOrPut(b["command_id"]!!.jsonPrimitive.content) { "m-${mirrors.size + 1}" }
+        return ok(buildJsonObject { put("mirror_id", id); if (mirrorCapabilities != null) put("audio", audio) })
     }
 
     private fun command(b: JsonObject): MockResponse {
@@ -275,7 +297,7 @@ class FakeReceiver : AutoCloseable {
             buildJsonObject { put("command_id", id); put("status", status); put("revision", revision) }
         }
         // The headers go out, then the connection breaks before the body: the phone can't know the outcome.
-        if (linkDown) return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(result.toString())
+        if (linkDown || commandAnswersCut.getAndDecrement() > 0) return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(result.toString())
             .onResponseBody(SocketEffect.CloseSocket(closeSocket = true, shutdownInput = false, shutdownOutput = false)).build()
         return ok(result)
     }

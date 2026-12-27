@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface StreamMessage {
     data class Opened(val socket: WebSocket) : StreamMessage
@@ -34,8 +35,10 @@ class EventStream(private val api: CastApi) {
     fun open(): Flow<StreamMessage> = callbackFlow {
         val url = api.endpoint.url("/api/v1/events").toString().replaceFirst("https://", "wss://")
         val req = Request.Builder().url(url).apply { api.endpoint.token?.let { header("Authorization", "Bearer $it") } }.build()
+        val opened = AtomicBoolean()
         val ws = api.client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened.set(true)
                 trySendBlocking(StreamMessage.Opened(webSocket))
             }
 
@@ -60,9 +63,11 @@ class EventStream(private val api: CastApi) {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                api.client.dropKeptConnections()
                 trySendBlocking(StreamMessage.Closed(response?.code ?: -1, t.message ?: "", t)); channel.close()
             }
         })
-        awaitClose { ws.close(1000, null) }
+        // A try to connect ends here too: closing it politely would first let it reach the TV.
+        awaitClose { if (opened.get()) ws.close(1000, null) else ws.cancel() }
     }
 }

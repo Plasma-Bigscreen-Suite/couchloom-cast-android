@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.Lifecycle
+import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
@@ -20,6 +21,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.You
 import io.github.plasmabigscreensuite.couchloomcast.ui.TALL
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.decodeFromJsonElement
 import org.junit.After
@@ -36,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.time.Duration
 
 /** The share sheet: a link goes to the TV in one step, or the full app opens when there is a choice. */
@@ -95,6 +98,24 @@ class ShareActivityTest {
         assertTrue(activity.isFinishing)
         assertNull(ui.quick)
         assertEquals(1, ui.commands.size)
+    }
+
+    @Test fun aShareAfterTheAppWasCutOffInTheBackgroundIsSent() {
+        val works = app.api.onEvents
+        val back = CompletableDeferred<Unit>()
+        app.pair()
+        app.controller.acquire("app"); rule.waitForIdle()
+        // The connection breaks, the next try hangs, the app leaves the screen for 10 s, and the try fails once the sheet shows.
+        app.api.onEvents = { flow { back.await(); throw IOException("timeout") } }
+        app.api.drop(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_100))
+        app.controller.release("app"); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+        assertEquals(Connection.Connecting, ui.connection)
+        app.api.onEvents = works
+        ac = Robolectric.buildActivity(ShareActivity::class.java, share().setClass(app, ShareActivity::class.java)).create()
+        back.complete(Unit)
+        ac.start().postCreate(null).resume().visible(); rule.waitForIdle()
+        rule.onNodeWithText("Playing in Stremio TV.").assertExists()
+        assertEquals(1, commands.size)
     }
 
     @Test fun undoCancelsWhatTheTvIsStillAsking() {
