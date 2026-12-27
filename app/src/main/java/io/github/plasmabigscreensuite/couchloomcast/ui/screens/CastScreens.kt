@@ -341,7 +341,10 @@ fun PreviewScreen(
                     if (primary == null) PrimaryButton("Add to queue", { onAction("queue") }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd, enabled = !m.sending)
                     else SecondaryButton("Add to queue", { onAction("queue") }, icon = Icons.AutoMirrored.Outlined.PlaylistAdd, enabled = !m.sending)
                 }
-                if (primary == null && !canQueue) InfoNote("This phone can’t send to ${m.tvName}. Someone at the TV can change that under Phone permissions.",
+                // The TV offers no action either way: without an app there is nothing to allow.
+                if (primary == null && !canQueue) InfoNote(
+                    if (c.players.isEmpty()) "No installed app on ${m.tvName} can open this. Nothing was sent."
+                    else "This phone can’t send to ${m.tvName}. Someone at the TV can change that under Phone permissions.",
                     Icons.Outlined.Info, tint = Cc.Warning)
             }
             else -> {}
