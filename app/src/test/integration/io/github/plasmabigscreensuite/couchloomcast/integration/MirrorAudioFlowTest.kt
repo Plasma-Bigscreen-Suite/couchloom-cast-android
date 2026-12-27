@@ -84,6 +84,23 @@ class MirrorAudioFlowTest {
         assertEquals("true", asked)
     }
 
+    @Test fun aTvThatHoldsPicturesForTheirSoundIsToldHowFarItRunsAhead() {
+        tv.mirrorCapabilities = buildJsonObject { put("audio", true); put("sound_ahead", true) }
+        sender.ahead = 0.054
+        assertEquals(true, mirror().included)
+        assertEquals("0.054", tv.mirrorRequests.single()["sound_ahead"]!!.jsonPrimitive.content)
+    }
+
+    /** Released receivers refuse the whole request for a key they don't know. */
+    @Test fun aTvThatDoesNotTakeItStillMirrorsWithSound() {
+        plays(true)
+        sender.ahead = 0.054
+        assertEquals(true, mirror().included)
+        assertEquals(setOf("command_id", "profile", "audio"), tv.mirrorRequests.single().keys)
+        val telling = runCatching { runBlocking { CastApi(Endpoint(tv.host, tv.port, tv.pin, "tok-1")).mirrorStart("c-9", MirrorOptions("auto", audio = true, soundAhead = 0.054)) } }
+        assertEquals("invalid_request", (telling.exceptionOrNull() as ApiException).code)
+    }
+
     @Test fun anOlderReceiverGetsVideoOnly() {
         assertEquals(MirrorAudioUi(tv.tvId, tvPlays = false, included = false, note = MirrorAudio.TV_CANNOT), mirror())
         assertEquals("nothing an older receiver would refuse", setOf("command_id"), tv.mirrorRequests.single().keys)

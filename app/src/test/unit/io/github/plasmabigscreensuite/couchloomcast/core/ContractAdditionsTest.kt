@@ -111,7 +111,7 @@ class ContractAdditionsTest {
 
     @Test fun infoNamesWhatTheTvCanDo() {
         fun mirror(info: JsonElement) = WireJson.decodeFromJsonElement(InfoResponse.serializer(), info).capabilities.mirror
-        assertEquals(MirrorCapabilities(audio = true, videoCodecs = listOf("VP8", "H264"), stats = true), mirror(value("info.json")))
+        assertEquals(MirrorCapabilities(audio = true, videoCodecs = listOf("VP8", "H264"), stats = true, soundAhead = true), mirror(value("info.json")))
         assertNull("receivers up to 0.7 name none", mirror(Fixtures.olderInfo()))
     }
 

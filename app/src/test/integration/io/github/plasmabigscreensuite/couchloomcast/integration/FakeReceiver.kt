@@ -268,7 +268,8 @@ class FakeReceiver : AutoCloseable {
 
     private fun mirror(b: JsonObject): MockResponse {
         mirrorRequests += b
-        val known = if (mirrorCapabilities == null) setOf("command_id") else setOf("command_id", "profile", "audio")
+        val known = if (mirrorCapabilities == null) setOf("command_id") else setOf("command_id", "profile", "audio") +
+            (if (mirrorCapabilities?.get("sound_ahead")?.jsonPrimitive?.content == "true") setOf("sound_ahead") else emptySet())
         val unknown = b.keys - known
         if (unknown.isNotEmpty()) return error(400, "invalid_request", "unknown keys: ${unknown.joinToString()}")
         mirrorRefusal?.let { (http, code, message) -> return error(http, code, message) }

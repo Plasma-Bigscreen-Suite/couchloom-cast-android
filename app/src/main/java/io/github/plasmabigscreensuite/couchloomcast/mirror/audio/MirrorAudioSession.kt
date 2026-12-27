@@ -29,7 +29,7 @@ class MirrorAudioSession(
     suspend fun create(ability: EncoderAbility, note: (String) -> Unit = {}, refused: (String) -> Unit = {}): AppController.MirrorSession? {
         val wanted = controller.ui.value.settings.mirrorAudio
         val available = availability()
-        val created = controller.mirrorCreate(ability, audio = wanted && available == AudioAvailability.Available, note, refused) ?: return null
+        val created = controller.mirrorCreate(ability, audio = wanted && available == AudioAvailability.Available, note, refused, sender::soundAhead) ?: return null
         included = created.plan.audio
         val without = MirrorAudio.withoutAudio(wanted, available, controller.ui.value.tvPlaysAudio) ?: MirrorAudio.TV_CANNOT
         controller.mirrorAudio(included, without.takeIf { !included })

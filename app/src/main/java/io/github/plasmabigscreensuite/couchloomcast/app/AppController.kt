@@ -919,15 +919,19 @@ class AppController(
      * sound too. Null: there is no session, and [refused] got the reason when the TV gave one the
      * person can act on. The TV is asked first what it can do: a receiver from before
      * `capabilities.mirror` refuses a request that says more than the command id. [note] gets, for
-     * the log, that there was no TV to ask; the client logs what failed on the way.
+     * the log, that there was no TV to ask; the client logs what failed on the way. [soundAhead]
+     * measures how far the sound runs ahead of the picture, and is asked only for a TV that takes it.
      */
-    suspend fun mirrorCreate(ability: EncoderAbility, audio: Boolean = false, note: (String) -> Unit = {}, refused: (String) -> Unit = {}): MirrorSession? {
+    suspend fun mirrorCreate(
+        ability: EncoderAbility, audio: Boolean = false, note: (String) -> Unit = {}, refused: (String) -> Unit = {}, soundAhead: suspend () -> Double? = { null },
+    ): MirrorSession? {
         val a = api ?: run { note("mirror request: no TV to ask"); return null }
         val profile = MirrorProfile.of(_ui.value.settings.mirrorProfile)
         return try {
             val tv = mirrorCapabilities(a)
             val withAudio = audio && tv?.audio == true
-            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio) })
+            val ahead = if (withAudio && tv?.soundAhead == true) soundAhead() else null
+            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio, ahead) })
             MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
         } catch (e: CancellationException) {
             throw e
