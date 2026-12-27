@@ -13,6 +13,7 @@ import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import io.github.plasmabigscreensuite.couchloomcast.core.SoundAhead
 
 /**
  * Captures what the phone plays with the mirror's own [MediaProjection] (Android 10 and later). The
@@ -23,7 +24,7 @@ import androidx.core.content.ContextCompat
  * [open] instead of the microphone record it would make (`PlaybackRecordTransform` in
  * `app/build.gradle.kts`).
  */
-class PlaybackAudioSource(private val context: Context) : MirrorAudioSource {
+class PlaybackAudioSource(private val context: Context, private val outputDelay: suspend () -> Double? = OutputDelay()::measure) : MirrorAudioSource {
     private var projection: MediaProjection? = null
     private var ready: AudioRecord? = null
     /** Every record made. One that [open] handed out is libwebrtc's to release; [dispose] is for those it did not. */
@@ -33,6 +34,11 @@ class PlaybackAudioSource(private val context: Context) : MirrorAudioSource {
         Build.VERSION.SDK_INT,
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
     )
+
+    override suspend fun soundAhead(): Double? {
+        val delay = outputDelay()
+        return delay?.let(SoundAhead::of).also { Log.i(TAG, "sound ahead: output delay $delay s, assumed for the rest ${SoundAhead.REST} s, says $it") }
+    }
 
     /** Builds the record right away, so a refusal is known before the offer. Nothing is read until libwebrtc sends. */
     override fun start(projection: MediaProjection): Boolean {

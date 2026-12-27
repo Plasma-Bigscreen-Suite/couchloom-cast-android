@@ -10,6 +10,9 @@ interface MirrorAudioSource {
     /** Whether this phone can capture what it plays now, or why not. */
     fun availability(): AudioAvailability
 
+    /** Seconds the captured sound's stamps run ahead of the picture's (`sound_ahead`), before [start]; null: not known. */
+    suspend fun soundAhead(): Double?
+
     /** Called by the transport once the shared [MediaProjection] exists; false means video-only. */
     fun start(projection: MediaProjection): Boolean
 

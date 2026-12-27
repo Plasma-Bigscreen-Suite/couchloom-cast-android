@@ -26,6 +26,7 @@ import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -91,6 +92,9 @@ class CastApiTest {
         assertEquals(documented("mirror-start.json"), sent())
         assertTrue(api().mirrorStart("0123456789abcdef", MirrorOptions("balanced", audio = true)).audio)
         assertEquals(documented("mirror-start-sound.json"), sent())
+        val ahead = documented("mirror-start-sound-ahead.json").jsonObject
+        api().mirrorStart(ahead["command_id"]!!.jsonPrimitive.content, MirrorOptions(ahead["profile"]!!.jsonPrimitive.content, audio = true, soundAhead = 0.054))
+        assertEquals(ahead, sent())
     }
 
     /** The app calls from the main thread, where Android allows no waiting on the network. */

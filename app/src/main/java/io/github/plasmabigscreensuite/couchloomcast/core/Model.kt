@@ -341,7 +341,7 @@ data class InfoResponse(
 data class TvCapabilities(val mirror: MirrorCapabilities? = null)
 
 @Serializable
-data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false)
+data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false, val soundAhead: Boolean = false)
 
 @Serializable
 data class AndroidApk(

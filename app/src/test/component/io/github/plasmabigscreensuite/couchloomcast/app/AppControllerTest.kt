@@ -1100,6 +1100,27 @@ class AppControllerTest {
             h.api.calls.filter { it.startsWith("mirrorStart ") })
     }
 
+    @Test fun onlyATvThatTakesItIsToldHowFarTheSoundRunsAhead() = runTest {
+        val h = h()
+        h.online()
+        h.c.setMirrorProfile(MirrorProfile.BALANCED); runCurrent()
+        val info = h.api.onInfo()
+        var measured = 0
+        suspend fun start(tv: MirrorCapabilities?, audio: Boolean = true, ahead: Double? = 0.054): String {
+            h.api.onInfo = { info.copy(capabilities = TvCapabilities(tv)) }
+            h.c.mirrorCreate(noHardware, audio, soundAhead = { measured++; ahead })
+            return h.api.calls.last { it.startsWith("mirrorStart") }
+        }
+        val takesIt = MirrorCapabilities(audio = true, soundAhead = true)
+        assertEquals("mirrorStart", start(null))
+        assertEquals("mirrorStart balanced true", start(MirrorCapabilities(audio = true)))
+        assertEquals("without sound", "mirrorStart balanced false", start(takesIt, audio = false))
+        assertEquals("a TV that plays none", "mirrorStart balanced false", start(takesIt.copy(audio = false)))
+        assertEquals("nothing is measured for nothing", 0, measured)
+        assertEquals("mirrorStart balanced true 0.054", start(takesIt))
+        assertEquals("a phone that does not know", "mirrorStart balanced true", start(takesIt, ahead = null))
+    }
+
     @Test fun theTvsMirrorNumbersAreNeverStale() = runTest {
         val h = h()
         h.c.mirrorTvStats(); runCurrent()  // no TV
