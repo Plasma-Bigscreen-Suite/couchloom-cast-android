@@ -118,6 +118,8 @@ fun MoreScreen(
     shareTvSummary: String? = null,
     onQuickShare: (Boolean) -> Unit = {},
     onShareTv: () -> Unit = {},
+    /** The Assistant section; null when the TV has none to offer. */
+    assistant: (@Composable () -> Unit)? = null,
 ) {
     ScreenScaffold(header = {
         TitleBar("More", nav = null) { IconAction(Icons.Outlined.Settings, "App permissions in Android settings", onSystemSettings) }
@@ -143,6 +145,7 @@ fun MoreScreen(
         Spacer(Modifier.height(26.dp))
         SharingSection(quickShare, shareTvSummary, onQuickShare, onShareTv)
         Spacer(Modifier.height(26.dp))
+        if (assistant != null) { assistant(); Spacer(Modifier.height(26.dp)) }
         SectionHeader(if (updateSummary != null) "Help & updates" else "Help", color = Cc.Secondary)
         Spacer(Modifier.height(8.dp))
         Panel {

@@ -3,7 +3,11 @@ package io.github.plasmabigscreensuite.couchloomcast.ui
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import io.github.plasmabigscreensuite.couchloomcast.testing.FakeVoice
 import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_DP
 import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_SIDEWAYS_DP
 import io.github.plasmabigscreensuite.couchloomcast.testing.KEYBOARD_SIDEWAYS_TALL_DP
@@ -32,6 +37,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.screens.AddressEntryScree
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.CodeEntryScreen
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.LinkEntryScreen
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.RoomLine
+import io.github.plasmabigscreensuite.couchloomcast.ui.screens.VoicePanel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -180,6 +186,32 @@ class KeyboardTest {
     fun linkUnderATallKeyboardSideways() {
         open { LinkEntryScreen(RoomLine("Living Room TV", "Connected", true)) }
         scrollsWhenCramped("Preview on phone", "Send a link")
+    }
+
+    /** The assistant's panel, over a screen as in the app. */
+    @Composable private fun Assistant() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        VoicePanel(FakeVoice.ready, "Living Room TV", typing = true, draft = "Lights off")
+    }
+
+    @Test fun aTypedRequestStaysAboveTheKeyboard() {
+        open { Assistant() }
+        rule.onNode(hasSetTextAction()).assertIsFocused()
+        keyboard(KEYBOARD_DP)
+        val top = screenHeight - KEYBOARD_DP.dp
+        assertTrue(bounds("Speak instead").bottom <= top)
+        assertTrue(rule.onNode(hasSetTextAction()).getBoundsInRoot().let { it.height >= 56.dp && it.bottom <= bounds("Send").top })
+    }
+
+    @Test @Config(qualifiers = PHONE_SIDEWAYS)
+    fun aTypedRequestUnderATallKeyboardSideways() {
+        open { Assistant() }
+        for (step in 0..6) { rule.runOnUiThread { view.showKeyboard(KEYBOARD_SIDEWAYS_TALL_DP * step / 6, STATUS_BAR_DP) }; rule.waitForIdle() }
+        val top = screenHeight - KEYBOARD_SIDEWAYS_TALL_DP.dp + 1.dp
+        val field = rule.onNode(hasSetTextAction()).assertIsFocused()
+        field.getBoundsInRoot().let { assertTrue("the field ($it) is between the status bar and the keyboard ($top)", it.height >= 56.dp && it.top >= STATUS_BAR_DP.dp && it.bottom <= top) }
+        rule.onNodeWithText("Send").performScrollTo()
+        assertTrue(bounds("Send").let { it.height >= 48.dp && it.bottom <= top })
+        rule.onNodeWithText("Type to the assistant").performScrollTo().assertIsDisplayed()
     }
 
     /** Typing on the TV happens in a dialog over the remote: the screen behind it does not move. */

@@ -14,6 +14,7 @@ import org.robolectric.shadows.ShadowAudioRecord
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** A projection as the consent gives it: it may project audio. */
 fun projection(): MediaProjection {
@@ -53,18 +54,24 @@ class ShadowRecordBuilder {
     @Implementation fun build(): AudioRecord {
         refusal?.let { throw it }
         val f = format!!
+        if (refuses(f)) throw UnsupportedOperationException("Cannot create AudioRecord")
         val record = ReflectionHelpers.callConstructor(AudioRecord::class.java,
             ClassParameter.from(Int::class.javaPrimitiveType, MediaRecorder.AudioSource.DEFAULT), ClassParameter.from(Int::class.javaPrimitiveType, f.sampleRate),
             ClassParameter.from(Int::class.javaPrimitiveType, f.channelMask), ClassParameter.from(Int::class.javaPrimitiveType, f.encoding),
             ClassParameter.from(Int::class.javaPrimitiveType, buffer))
         built += BuiltRecord(config, source, f, buffer, record)
+        onBuilt(record)
         return record
     }
 
     companion object {
-        val built = mutableListOf<BuiltRecord>()
+        val built = CopyOnWriteArrayList<BuiltRecord>()
         /** Set: Android refuses the capture this way. */
         var refusal: RuntimeException? = null
-        fun reset() { built.clear(); refusal = null }
+        /** The formats this phone can't record in. */
+        var refuses: (AudioFormat) -> Boolean = { false }
+        /** What happens to a record before the app has it. */
+        var onBuilt: (AudioRecord) -> Unit = {}
+        fun reset() { built.clear(); refusal = null; refuses = { false }; onBuilt = {} }
     }
 }

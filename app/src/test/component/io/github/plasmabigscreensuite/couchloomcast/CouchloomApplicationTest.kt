@@ -11,6 +11,8 @@ import io.github.plasmabigscreensuite.couchloomcast.net.Endpoint
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.store.KeystoreSealer
 import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
+import io.github.plasmabigscreensuite.couchloomcast.voice.AudioRecordMicrophone
+import io.github.plasmabigscreensuite.couchloomcast.voice.Microphone
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -133,6 +135,7 @@ class CouchloomApplicationTest {
 class BareApp : CouchloomApplication() {
     fun sealer(): TokenSealer = newSealer()
     fun api(e: Endpoint): ReceiverApi = newApi(e) {}
+    fun microphone(): Microphone = newMicrophone()
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -151,6 +154,7 @@ class CouchloomApplicationFactoriesTest {
         val app = ApplicationProvider.getApplicationContext<BareApp>()
         assertTrue(app.sealer() is KeystoreSealer)
         assertTrue(app.api(Endpoint("192.0.2.10", 8771, "pin", "tok")) is CastApi)
+        assertTrue(app.microphone() is AudioRecordMicrophone)
         assertTrue(app.newMirrorTransport(app, app.newMirrorAudio(app) {}) is WebRtcMirrorTransport)
         assertTrue(app.newMirrorAudio(app) {} is WebRtcAudioSender)
         assertTrue(app.controller.ui.value.tvs.isEmpty())

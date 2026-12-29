@@ -20,6 +20,8 @@ import io.github.plasmabigscreensuite.couchloomcast.net.ApiException
 import io.github.plasmabigscreensuite.couchloomcast.net.MirrorOptions
 import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.net.StreamMessage
+import io.github.plasmabigscreensuite.couchloomcast.voice.AssistStatus
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceSocket
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -92,6 +94,9 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     var onTransferCreate: () -> TransferCreated = { TransferCreated("t-1", 65536) }
     var onMirrorStart: () -> MirrorCreated = { MirrorCreated("m-1") }
     var onMirrorStats: () -> MirrorTvStats = { throw apiError("not_found", 404) }
+    var onAssist: () -> AssistStatus = { WireJson.decodeFromJsonElement(Fixtures.response("assist-status.json")) }
+    /** The session sockets the app opened, first to last. */
+    val voice = CopyOnWriteArrayList<FakeVoiceSocket>()
     var onQueueMove: () -> JsonElement = { JsonNull }
 
     private fun rec(name: String, vararg args: Any?) {
@@ -139,4 +144,6 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     override suspend fun history(): HistoryResponse { rec("history"); return onHistory() }
     override suspend fun historyDelete(id: String) = rec("historyDelete", id)
     override suspend fun historyClear() = rec("historyClear")
+    override suspend fun assist(): AssistStatus { rec("assist"); return onAssist() }
+    override fun assistSession(listener: VoiceSocket.Listener): VoiceSocket { calls += "assistSession"; return FakeVoiceSocket(listener).also { voice += it } }
 }

@@ -135,6 +135,8 @@ fun RemoteScreen(
     onPower: () -> Unit = {},
     onNowPlaying: () -> Unit = {},
     onDest: (Dest) -> Unit = {},
+    /** The assistant's button; null when the TV has none to offer. */
+    mic: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val np = m.nowPlaying
@@ -157,7 +159,11 @@ fun RemoteScreen(
         }
     }, bottomBar = Dest.Remote, onDest = onDest) {
         Spacer(Modifier.height(4.dp))
-        RoomSelector(m.room.name, m.room.status, m.room.online, onRoom)
+        if (mic == null) RoomSelector(m.room.name, m.room.status, m.room.online, onRoom)
+        else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoomSelector(m.room.name, m.room.status, m.room.online, onRoom, Modifier.weight(1f))
+            mic()
+        }
         if (np != null && np.media != null) {
             Spacer(Modifier.height(16.dp))
             Row(

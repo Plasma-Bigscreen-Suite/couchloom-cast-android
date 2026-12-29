@@ -19,6 +19,7 @@ import io.github.plasmabigscreensuite.couchloomcast.net.ReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.store.TokenSealer
 import io.github.plasmabigscreensuite.couchloomcast.testing.FakeAudioSender
+import io.github.plasmabigscreensuite.couchloomcast.testing.FakeMicrophone
 import io.github.plasmabigscreensuite.couchloomcast.testing.FakeReceiverApi
 import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
 import kotlinx.serialization.json.JsonObject
@@ -34,6 +35,8 @@ class TestApp : CouchloomApplication() {
 
     override fun newSealer(): TokenSealer = PlainSealer()
     override fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi { endpoints += endpoint; return api }
+    val microphone = FakeMicrophone()
+    override fun newMicrophone() = microphone
     /** What the phone can encode: nothing in hardware, unless a test says so. */
     var hardware: Set<String> = emptySet()
     override val encoders = object : EncoderAbility {

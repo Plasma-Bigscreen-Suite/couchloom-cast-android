@@ -24,6 +24,7 @@ import io.github.plasmabigscreensuite.couchloomcast.qr.QrCamera
 import io.github.plasmabigscreensuite.couchloomcast.store.Settings
 import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
 import io.github.plasmabigscreensuite.couchloomcast.testing.FakeReceiverApi
+import io.github.plasmabigscreensuite.couchloomcast.testing.FakeVoice
 import io.github.plasmabigscreensuite.couchloomcast.testing.MemoryPrefs
 import io.github.plasmabigscreensuite.couchloomcast.testing.PlainSealer
 import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceMeta
@@ -32,6 +33,8 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalFakeInset
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalImmediateArtwork
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateControls
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceActions
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -44,8 +47,8 @@ import java.io.InputStream
 
 const val PIN = "q3Vt8bW1fixtureZp0Lk7Hn2xYcR5sDmA9eJ4uGvT6o"
 
-/** The Activity's side of the app, recorded. */
-open class FakeHost : HostActions {
+/** The Activity's side of the app, recorded. The assistant's part is [voice]; [NavHarness.launch] shows its state. */
+open class FakeHost(val voice: FakeVoice = FakeVoice(VoiceUi())) : HostActions, VoiceActions by voice {
     val calls = mutableListOf<String>()
     var clipboard: String? = null
     var pinnable = true
@@ -67,6 +70,7 @@ open class FakeHost : HostActions {
     override fun pinLink() { calls += "pinLink" }
     override fun pinPreferredRoom() { calls += "pinPreferredRoom" }
     override fun startRemoteSession() { calls += "startRemoteSession" }
+    override fun allowMicrophone() { calls += "allowMicrophone" }
 }
 
 class NamedHost : FakeHost(), DeviceNamed { override val deviceName = "Alex’s Pixel" }
@@ -140,7 +144,7 @@ class NavHarness(private val rule: ComposeContentTestRule, snapshot: Snapshot = 
 
     /** With [ownNav] the screen makes its own controller, so [nav] stays unset. */
     fun launch(host: HostActions, start: String? = null, paired: Boolean = true, online: Boolean = true, ownNav: Boolean = false,
-               updates: UpdateControls? = null) {
+               updates: UpdateControls? = null, voice: FakeVoice? = (host as? FakeHost)?.voice) {
         if (paired) pair()
         c = AppController(scope, store, settings, ItemReader(), { "Alex’s Pixel" }) { e, seen -> seen(PIN); others[e.host] ?: api }
         if (online) c.acquire("app")
@@ -152,7 +156,8 @@ class NavHarness(private val rule: ComposeContentTestRule, snapshot: Snapshot = 
                     if (ownNav) CouchloomNav(c, host, start, incoming, { handled++ })
                     else {
                         nav = rememberNavController()
-                        CouchloomNav(c, host, start, incoming, { handled++ }, nav, updates)
+                        if (voice == null) CouchloomNav(c, host, start, incoming, { handled++ }, nav, updates)
+                        else CouchloomNav(c, host, start, incoming, { handled++ }, nav, updates, voice.ui)
                     }
                 }
             }

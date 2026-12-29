@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
 import android.util.LruCache
 import android.util.Log
@@ -38,6 +39,8 @@ import io.github.plasmabigscreensuite.couchloomcast.update.UpdateStore
 import io.github.plasmabigscreensuite.couchloomcast.update.Updater
 import io.github.plasmabigscreensuite.couchloomcast.update.WorkScheduling
 import io.github.plasmabigscreensuite.couchloomcast.update.unknownSourcesIntent
+import io.github.plasmabigscreensuite.couchloomcast.voice.AudioRecordMicrophone
+import io.github.plasmabigscreensuite.couchloomcast.voice.Microphone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,7 +63,8 @@ open class CouchloomApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         store = TvStore(getSharedPreferences("tvs", MODE_PRIVATE), newSealer())
-        controller = AppController(scope, store, Settings.of(this), ContentSourceReader(contentResolver), ::deviceName, ::newApi)
+        controller = AppController(scope, store, Settings.of(this), ContentSourceReader(contentResolver), ::deviceName,
+            newMicrophone(), SystemClock::elapsedRealtime, { Log.i("CouchloomVoice", it) }, ::newApi)
         updater = newUpdater()
         // Each usable TV is a direct-share target; kept in step as TVs are paired, renamed or removed.
         store.tvs.map { list -> list.map { listOf(it.tvId, it.name, it.preferred, it.revoked, it.identityChanged) } }
@@ -84,6 +88,7 @@ open class CouchloomApplication : Application() {
     protected open fun newSealer(): TokenSealer = KeystoreSealer()
     protected open fun newApi(endpoint: Endpoint, onPinSeen: (String) -> Unit): ReceiverApi =
         CastApi(endpoint, onPinSeen) { Log.w("CouchloomMirror", it) }
+    protected open fun newMicrophone(): Microphone = AudioRecordMicrophone(this)
     open val encoders: EncoderAbility by lazy { PhoneEncoders() }
     open fun newMirrorTransport(context: Context, audio: MirrorAudioSender): MirrorTransport = WebRtcMirrorTransport(context, audio)
     open fun newMirrorAudio(context: Context, onFailed: () -> Unit): MirrorAudioSender = WebRtcAudioSender(context, PlaybackAudioSource(context), onFailed)

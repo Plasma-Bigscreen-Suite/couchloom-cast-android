@@ -21,9 +21,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -53,19 +55,25 @@ import io.github.plasmabigscreensuite.couchloomcast.net.Discovery
 import io.github.plasmabigscreensuite.couchloomcast.qr.QrScanScreen
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.Dest
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.MicButton
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.MicTile
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateControls
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateText
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateUi
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceActions
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
 /** What only the Activity can do: system pickers, permission prompts, consent, clipboard, shortcuts. */
-interface HostActions {
+interface HostActions : VoiceActions {
     val version: String
     val discovered: StateFlow<List<DiscoveredTv>>
     val discoveryProblem: StateFlow<String?>
@@ -84,6 +92,8 @@ interface HostActions {
     fun pinLink()
     fun pinPreferredRoom()
     fun startRemoteSession()
+    /** Android's own question for the microphone, for the assistant. */
+    fun allowMicrophone()
 }
 
 /** Something the Activity received: a share, or a shortcut that opens a screen. */
@@ -114,8 +124,15 @@ fun CouchloomNav(
     nav: NavHostController = rememberNavController(),
     /** The in-app updater (release builds); null hides the App updates row. */
     updates: UpdateControls? = null,
+    /** The assistant's state. Its level changes many times a second, so it is kept away from the screens. */
+    voiceState: StateFlow<VoiceUi> = controller.voice.ui,
 ) {
-    val ui by controller.ui.collectAsStateWithLifecycle()
+    val ui by remember(controller) { controller.ui.map { it.copy(voice = VoiceUi()) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(remember(controller) { controller.ui.value })
+    val voice by remember(voiceState) { voiceState.map { it.copy(level = 0f) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(remember(voiceState) { voiceState.value.copy(level = 0f) })
+    val voiceLevels = remember(voiceState) { voiceState.map { it.level } }
+    val voicePanel = viewModel { VoicePanelState() }
     val update by (updates?.state ?: NO_UPDATES).collectAsStateWithLifecycle()
     val discovered by host.discovered.collectAsStateWithLifecycle()
     val problem by host.discoveryProblem.collectAsStateWithLifecycle()
@@ -209,7 +226,8 @@ fun CouchloomNav(
     LaunchedEffect(ui.tvs) { if (ui.tvs.isNotEmpty() && nav.currentDestination?.route == Routes.WELCOME) nav.navigate(Dest.Home.route) { popUpTo(0) } }
 
     Box(Modifier.fillMaxSize()) {
-        NavHost(nav, startDestination = start) {
+        // Under the assistant's panel the screen can't be touched, so TalkBack doesn't offer it either.
+        Box(if (voicePanel.open) Modifier.clearAndSetSemantics {} else Modifier) { NavHost(nav, startDestination = start) {
             composable(Routes.WELCOME) {
                 WelcomeScreen(host.version, onFind = { go(Routes.FIND) }, onScan = { go(Routes.SCAN) }, onHelp = { go(Routes.HELP) })
             }
@@ -298,7 +316,8 @@ fun CouchloomNav(
                     onRoom = { go(Routes.CHOOSE_TV) }, onHelp = { go(Routes.HELP) }, onNowPlaying = ::openNowPlaying,
                     onToggle = { controller.control(if (np?.status == Status.PLAYING) "pause" else "play") },
                     onLink = { go(Routes.LINK) }, onPhotos = { go(Routes.SOURCE) }, onFile = host::pickFile,
-                    onViewAll = { go(Routes.HISTORY) }, onReplay = { controller.replay(it); go(Routes.PREVIEW) }, onDest = ::tab)
+                    onViewAll = { go(Routes.HISTORY) }, onReplay = { controller.replay(it); go(Routes.PREVIEW) }, onDest = ::tab,
+                    mic = VoiceWords.mic(voice, tvName)?.let { m -> { MicTile(m, voiceMicActions(voice, voicePanel, host), it) } })
             }
             composable(Dest.Remote.route) {
                 val snap = ui.snapshot
@@ -308,7 +327,8 @@ fun CouchloomNav(
                     onRoom = { go(Routes.CHOOSE_TV) }, onKey = controller::remoteKey, onControl = controller::control,
                     onText = { textEntry = true },
                     onPower = { if (snap?.receiver?.cec?.tvPower == "standby") controller.power(true) else confirmPowerOff = true },
-                    onNowPlaying = ::openNowPlaying, onDest = ::tab)
+                    onNowPlaying = ::openNowPlaying, onDest = ::tab,
+                    mic = VoiceWords.mic(voice, tvName)?.let { m -> { MicButton(m, voiceMicActions(voice, voicePanel, host)) } })
             }
             composable(Dest.Queue.route) {
                 val q = ui.queue
@@ -332,7 +352,8 @@ fun CouchloomNav(
                     onDest = ::tab, updateSummary = update?.let { UpdateText.summary(it, now, ZoneId.systemDefault()) }, onUpdates = { go(Routes.UPDATES) },
                     quickShare = ui.settings.quickShare,
                     shareTvSummary = shareTvSummary(ui.tvs, ui.settings.shareTvId),
-                    onQuickShare = controller::setQuickShareOn, onShareTv = { go(Routes.SHARE_TV) })
+                    onQuickShare = controller::setQuickShareOn, onShareTv = { go(Routes.SHARE_TV) },
+                    assistant = assistantSettings(voice, tvName)?.let { m -> { AssistantSection(m, host::voiceOptIn, host::voiceSetDestination, host::allowMicrophone) } })
             }
             composable(Routes.UPDATES) {
                 val u = update ?: return@composable
@@ -536,6 +557,8 @@ fun CouchloomNav(
                     onForget = { tv?.let { controller.forget(it.tvId) }; nav.popBackStack() }, onClose = { nav.popBackStack() })
             }
         }
+        }
+        VoicePanelHost(voice, voiceLevels, tvName, voicePanel, host, controller::notice)
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
 

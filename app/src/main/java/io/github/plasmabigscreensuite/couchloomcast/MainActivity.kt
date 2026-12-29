@@ -40,6 +40,7 @@ import io.github.plasmabigscreensuite.couchloomcast.ui.Routes
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalArtworkLoader
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
+import io.github.plasmabigscreensuite.couchloomcast.voice.Destination
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -63,6 +64,8 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> requestAudioThenConsent() }
     // Refused audio still mirrors the picture; the mirror screen says why there is no audio.
     private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> launchMirrorConsent() }
+    // The assistant's own question for the microphone; its panel says what a refusal means.
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> controller.voice.voiceMicPermission(ok) }
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { startTransfer(it) } }
     private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startTransfer(it) } }
     private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -112,8 +115,18 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
         handleIntent(intent)
     }
 
-    override fun onStart() { super.onStart(); controller.acquire(this) }
-    override fun onStop() { controller.release(this); discovery.stop(); super.onStop() }
+    override fun onStart() {
+        super.onStart()
+        controller.acquire(this)
+        // The permission can have changed in Android's settings meanwhile.
+        voiceMicPermission(microphoneAllowed())
+        voiceForeground(true)
+    }
+    override fun onStop() {
+        // Turning the phone on its side stops the Activity too, but nobody left: its next one shows the same panel.
+        if (!isChangingConfigurations) voiceForeground(false)
+        controller.release(this); discovery.stop(); super.onStop()
+    }
 
     private fun routeFor(i: Intent?): String? = when (i?.action) {
         ACTION_OPEN_REMOTE -> "remote"
@@ -180,8 +193,7 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
     /** Android requires the audio permission to capture what the phone plays; the mirror screen says so first. */
     private fun requestAudioThenConsent() {
         val ui = controller.ui.value
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (MirrorAudio.needsPermission(ui.settings.mirrorAudio, Build.VERSION.SDK_INT, ui.tvPlaysAudio, granted)) audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        if (MirrorAudio.needsPermission(ui.settings.mirrorAudio, Build.VERSION.SDK_INT, ui.tvPlaysAudio, microphoneAllowed())) audioPermission.launch(Manifest.permission.RECORD_AUDIO)
         else launchMirrorConsent()
     }
 
@@ -208,6 +220,23 @@ class MainActivity : ComponentActivity(), HostActions, DeviceNamed {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun startRemoteSession() = RemoteSessionService.start(this)
+
+    private fun microphoneAllowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    // ---- the assistant --------------------------------------------------------------------------
+
+    override fun allowMicrophone() = microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+    /** Android is asked only after the person chose the microphone here: its grant may already be there for mirroring. */
+    override fun voiceOptIn(on: Boolean) { controller.voice.voiceOptIn(on); if (on && !microphoneAllowed()) allowMicrophone() }
+    override fun voicePress() = controller.voice.voicePress()
+    override fun voiceRelease() = controller.voice.voiceRelease()
+    override fun voiceCancel() = controller.voice.voiceCancel()
+    override fun voiceSendText(text: String) = controller.voice.voiceSendText(text)
+    override fun voiceSetDestination(destination: Destination) = controller.voice.voiceSetDestination(destination)
+    override fun voiceMicPermission(granted: Boolean) = controller.voice.voiceMicPermission(granted)
+    override fun voiceNewConversation() = controller.voice.voiceNewConversation()
+    override fun voiceDismiss() = controller.voice.voiceDismiss()
+    override fun voiceForeground(visible: Boolean) = controller.voice.voiceForeground(visible)
 
     companion object {
         const val ACTION_OPEN_REMOTE = "io.github.plasmabigscreensuite.couchloomcast.OPEN_REMOTE"
