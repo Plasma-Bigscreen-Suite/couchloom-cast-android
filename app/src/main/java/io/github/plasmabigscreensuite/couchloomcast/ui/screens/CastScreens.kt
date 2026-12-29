@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -190,6 +191,8 @@ fun DashboardScreen(
     onViewAll: () -> Unit = {},
     onReplay: (String) -> Unit = {},
     onDest: (Dest) -> Unit = {},
+    /** The assistant's tile; null when the TV has none to offer. */
+    mic: (@Composable (Modifier) -> Unit)? = null,
 ) {
     ScreenScaffold(header = { BrandHeader(onHelp) }, bottomBar = Dest.Home, onDest = onDest) {
         Spacer(Modifier.height(10.dp))
@@ -204,12 +207,16 @@ fun DashboardScreen(
         }
         Spacer(Modifier.height(28.dp))
         SectionHeader("Send to TV")
+        // Four words side by side fit up to here.
+        val largeText = LocalDensity.current.fontScale > 1.3f
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickTile("Link", Icons.Outlined.Link, onLink, Modifier.weight(1f))
             QuickTile("Photos", Icons.Outlined.PhotoLibrary, onPhotos, Modifier.weight(1f))
             QuickTile("File", Icons.Outlined.InsertDriveFile, onFile, Modifier.weight(1f))
+            if (!largeText) mic?.invoke(Modifier.weight(1f))
         }
+        if (largeText && mic != null) { Spacer(Modifier.height(10.dp)); mic(Modifier.fillMaxWidth()) }
         Spacer(Modifier.height(30.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recent casts", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 21.sp), modifier = Modifier.weight(1f))

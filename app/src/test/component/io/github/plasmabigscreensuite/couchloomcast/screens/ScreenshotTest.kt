@@ -1,12 +1,18 @@
 package io.github.plasmabigscreensuite.couchloomcast.screens
 
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -37,10 +43,20 @@ import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.ImmediateArtwork
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalFakeInsets
 import io.github.plasmabigscreensuite.couchloomcast.ui.components.LocalImmediateArtwork
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.MicActions
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.MicButton
+import io.github.plasmabigscreensuite.couchloomcast.ui.components.MicTile
 import io.github.plasmabigscreensuite.couchloomcast.ui.screens.*
+import io.github.plasmabigscreensuite.couchloomcast.ui.theme.Cc
 import io.github.plasmabigscreensuite.couchloomcast.ui.theme.CouchloomTheme
 import io.github.plasmabigscreensuite.couchloomcast.update.UpdateUi
 import io.github.plasmabigscreensuite.couchloomcast.mirror.audio.MirrorAudio
+import io.github.plasmabigscreensuite.couchloomcast.testing.FakeVoice
+import io.github.plasmabigscreensuite.couchloomcast.voice.Availability
+import io.github.plasmabigscreensuite.couchloomcast.voice.Phase
+import io.github.plasmabigscreensuite.couchloomcast.voice.Problem
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceUi
+import kotlinx.coroutines.flow.asFlow
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -195,6 +211,61 @@ class ScreenshotTest {
         MoreScreen("Living Room TV and 2 more", privateSession = false, mediaControls = true, nearbyDiscovery = true,
             updateSummary = "Version 0.1.1  ·  Checked today at 03:12")
     }
+
+    // The assistant (V-prefixed: no design reference). These pictures are for the pull request and CI's artifact, not committed.
+    private val voice = FakeVoice.ready
+    private val asked = voice.copy(transcript = "Turn off the hallway light", transcriptFinal = true)
+    private val loudness = List(33) { i -> (0.45f + 0.4f * kotlin.math.sin(i * 0.9f) * kotlin.math.cos(i * 0.37f)) }.asFlow()
+
+    @Composable private fun Remote(v: VoiceUi) {
+        val np = household.nowPlaying
+        RemoteScreen(RemoteModel(room, np, Positions.current(np, clock), canRemote = true, textEnabled = false, tvPower = "on", canWake = true),
+            mic = { MicButton(VoiceWords.mic(v, room.name)!!, MicActions()) })
+    }
+
+    /** The panel over the remote, as it opens in the app. */
+    private fun voiceShot(name: String, v: VoiceUi, typing: Boolean = false, draft: String = "", asked: String? = null, interrupted: Boolean = false) = shot(name) {
+        Remote(v)
+        Box(Modifier.fillMaxSize().background(Cc.Scrim), contentAlignment = Alignment.BottomCenter) { VoicePanel(v, room.name, typing, draft, asked, interrupted, loudness) }
+    }
+
+    @Test fun v01Listening() = voiceShot("V01-assistant-listening", voice.copy(phase = Phase.Listening))
+    @Test fun v02Hold() = voiceShot("V02-assistant-hold", voice.copy(phase = Phase.Listening, hold = true, transcript = "Turn off the"))
+    @Test fun v03Thinking() = voiceShot("V03-assistant-thinking", asked.copy(phase = Phase.Processing))
+    @Test fun v04Answer() = voiceShot("V04-assistant-answer", asked.copy(phase = Phase.Done, response = "Turned off the hallway light."))
+    @Test fun v05FollowUp() = voiceShot("V05-assistant-asks-back",
+        asked.copy(phase = Phase.Done, transcript = "Set a timer", response = "For how long?", followUpUntil = SystemClock.elapsedRealtime() + 3_600_000))
+    @Test fun v06Typing() = voiceShot("V06-assistant-typing", voice, typing = true, draft = "What’s the weather tomorrow?")
+    @Test fun v07OptIn() = voiceShot("V07-assistant-first-use", voice.copy(optedIn = false, micGranted = false))
+    @Test fun v08MicRefused() = voiceShot("V08-assistant-microphone-refused", voice.copy(micGranted = false))
+    @Test fun v09NotAllowed() = voiceShot("V09-assistant-not-allowed", voice.copy(availability = Availability.NotAllowed))
+    @Test fun v10Busy() = voiceShot("V10-assistant-busy", voice.copy(phase = Phase.Failed, problem = Problem(Problem.Code.Busy)))
+    @Test fun v11Lost() = voiceShot("V11-assistant-connection-lost",
+        asked.copy(phase = Phase.Failed, problem = Problem(Problem.Code.ConnectionLost, actionMayHaveRun = true)))
+    @Test fun v12Idle() = voiceShot("V12-assistant-ready", voice)
+    @Test fun v13Remote() = shot("V13-remote-with-assistant") { Remote(voice) }
+    @Test fun v14RemoteUnavailable() = shot("V14-remote-assistant-unavailable") { Remote(voice.copy(availability = Availability.NotAllowed)) }
+
+    @Test fun v15Dashboard() {
+        val np = household.nowPlaying
+        val recent = household.history.filter { it.title != np?.media?.title }.take(1)
+        shot("V15-dashboard-with-assistant") {
+            DashboardScreen(room, np, Positions.fraction(np, clock), recent,
+                recentSubtitle = { r -> listOfNotNull(r.player, HistoryGroups.relativeDay(r, today, zone)).joinToString("  ·  ") },
+                mic = { MicTile(VoiceWords.mic(voice, room.name)!!, MicActions(), it) })
+        }
+    }
+
+    @Test fun v16Settings() = shot("V16-assistant-settings") {
+        Column(Modifier.background(Cc.Canvas).padding(20.dp)) {
+            AssistantSection(assistantSettings(voice, room.name)!!, {}, {}, {})
+            Spacer(Modifier.height(26.dp))
+            AssistantSection(assistantSettings(voice.copy(availability = Availability.NotAllowed, micGranted = false), room.name)!!, {}, {}, {})
+        }
+    }
+
+    @Test fun v17Interrupted() = voiceShot("V17-assistant-interrupted", voice, interrupted = true)
+    @Test fun v18TooSlow() = voiceShot("V18-assistant-too-slow", voice.copy(phase = Phase.Failed, problem = Problem(Problem.Code.Stalled)))
 
     // App updates (no design reference; U-prefixed so tools/compare_screens.py leaves them out).
     private val updates = UpdateUi(installed = "0.1.1", enabled = true, lastCheck = Instant.parse("2026-12-21T03:12:00Z"), result = "Up to date.")

@@ -59,6 +59,15 @@ Source paths are relative to `app/src/main/java/io/github/plasmabigscreensuite/c
 | U05 | App updates: installs from this app not allowed yet | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u05AllowInstalls` |
 | U06 | App updates: an update refused (other signing key) | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u06Refused` |
 | U07 | App updates: debug build | `UpdatesScreen` | `screens/UpdateScreens.kt` | none | `u07DevelopmentBuild` |
+| V01–V12 | Assistant panel over the remote: listening after a tap, held, thinking, answered, asking back, typing, first use, microphone refused, not allowed, busy, connection lost, ready | `VoicePanel` | `screens/VoiceScreens.kt` | states built in the test | `v01Listening` … `v12Idle` |
+| V13, V14 | Remote with the assistant's button: usable, and not | `RemoteScreen`, `MicButton` | `screens/ControlScreens.kt`, `components/MicButton.kt` | `household.json` | `v13Remote`, `v14RemoteUnavailable` |
+| V15 | Dashboard with the assistant's tile | `DashboardScreen`, `MicTile` | `screens/CastScreens.kt`, `components/MicButton.kt` | `household.json` | `v15Dashboard` |
+| V16 | Assistant section of More, and the same without permission | `AssistantSection` | `screens/VoiceScreens.kt` | states built in the test | `v16Settings` |
+| V17, V18 | Assistant panel: its button was taken away during a hold; the request took too long to get through | `VoicePanel` | `screens/VoiceScreens.kt` | states built in the test | `v17Interrupted`, `v18TooSlow` |
+
+The V pictures are not kept in `docs/screens/`: the test draws them (CI keeps them with the run, in
+`files-component`), and they are shown in the pull request that changes them. P05, P09 and P21 show a
+TV without the assistant, where these screens look as they did before it.
 
 The P25 states with a spinner (connecting, opening, checking) have no image, because an endless
 animation never lets the capture settle; their texts and buttons are tested in `ShareScreensTest`.
@@ -101,6 +110,8 @@ These are intentional, or come from native controls:
 - **P21** adds a *Sharing* section (*Quick share*, and *Default TV for sharing* when two or more
   TVs are paired) between *Privacy & controls* and *Help*, so *Help* starts lower than in the
   reference.
+- **P05, P09, P21** gain an *Ask* tile, a microphone button beside the TV's name, and an *Assistant*
+  section when a TV is connected (V13–V16). With text larger than 130 % the *Ask* tile has a row of its own.
 - **P12** adds *Forget this TV* under the room settings.
 - **P21** adds *App updates* under *Phone setup & shortcuts* (the section is *Help & updates*), so the
   panel continues below the fold. **U01–U07**, the App updates screen it opens, have no reference;
