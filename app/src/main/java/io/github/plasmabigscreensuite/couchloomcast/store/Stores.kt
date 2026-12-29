@@ -124,6 +124,8 @@ class Settings(private val prefs: SharedPreferences) {
         val mirrorProfile: String = MirrorProfile.AUTO.id,
         /** Send what the phone plays along with the mirrored screen. Off until chosen: it needs the audio permission. */
         val mirrorAudio: Boolean = false,
+        /** Use this phone's microphone for the TV's assistant. Separate from Android's permission, which may have been given for [mirrorAudio]. */
+        val voiceMicrophone: Boolean = false,
     )
 
     private val state = MutableStateFlow(read())
@@ -138,6 +140,7 @@ class Settings(private val prefs: SharedPreferences) {
         shareTvId = prefs.getString("share_tv_id", null),
         mirrorProfile = MirrorProfile.of(prefs.getString("mirror_profile", null)).id,
         mirrorAudio = prefs.getBoolean("mirror_audio", false),
+        voiceMicrophone = prefs.getBoolean("voice_microphone", false),
     )
 
     fun set(key: String, value: Boolean) {
@@ -149,6 +152,10 @@ class Settings(private val prefs: SharedPreferences) {
         prefs.edit { if (value == null) remove(key) else putString(key, value) }
         state.value = read()
     }
+
+    /** Where the assistant's answers of one TV go, as last chosen; null: never chosen. */
+    fun voiceDestination(tvId: String): String? = prefs.getString("voice_destination_$tvId", null)
+    fun setVoiceDestination(tvId: String, value: String?) = setString("voice_destination_$tvId", value)
 
     companion object {
         fun of(context: Context) = Settings(context.getSharedPreferences("settings", Context.MODE_PRIVATE))

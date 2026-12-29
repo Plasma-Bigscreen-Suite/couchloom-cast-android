@@ -17,6 +17,9 @@ import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
 import io.github.plasmabigscreensuite.couchloomcast.core.TransferCreated
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
+import io.github.plasmabigscreensuite.couchloomcast.voice.AssistStatus
+import io.github.plasmabigscreensuite.couchloomcast.voice.OkHttpVoiceSocket
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceSocket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -230,6 +233,10 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}, private 
     override suspend fun history(): HistoryResponse = get("/api/v1/history", repeatable = true).to()
     override suspend fun historyDelete(id: String) { delete("/api/v1/history/${seg(id)}") }
     override suspend fun historyClear() { delete("/api/v1/history") }
+
+    // Assistant
+    override suspend fun assist(): AssistStatus = get("/api/v1/assist", repeatable = true).to()
+    override fun assistSession(listener: VoiceSocket.Listener): VoiceSocket = OkHttpVoiceSocket(client, req("/api/v1/assist/session").build(), listener)
 
     /** `{"albums": [...]}` (CONTRACT §10), a bare array or `items`; an entry that doesn't decode is skipped. */
     private inline fun <reified T> listFrom(el: JsonElement, key: String): List<T> {

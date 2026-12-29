@@ -15,8 +15,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Android requires this to capture what the phone plays while mirroring. The microphone is never opened,
-         so no microphone foreground-service type or permission is declared. -->
+    <!-- For two separate things. Capturing what the phone plays while mirroring (mirror/audio), which is never the
+         microphone; and the microphone, for a request to the TV's assistant (voice/): off until turned on in the
+         app, and open only from the press of its button to the end of the speech, with the app on screen. Nothing
+         listens in the background, so no microphone foreground-service type or permission is declared. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Holding a Wi-Fi lock while a mirror is live (mirror/MirrorWifiLock.kt). Granted at install, no prompt. -->

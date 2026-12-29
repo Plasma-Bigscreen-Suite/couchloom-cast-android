@@ -46,7 +46,7 @@ data class Problem(
     val actionMayHaveRun: Boolean = false,
 ) {
     enum class Code {
-        /** The owner has not allowed this phone, or this way of asking. */
+        /** The owner has not allowed this phone, or this way of asking, or took that back during the turn. */
         NotAllowed,
         /** Someone else is using the assistant. */
         Busy,
@@ -70,13 +70,13 @@ data class Problem(
         /** The conversation agent failed. */
         AgentFailed,
         Internal,
-        /** The TV could not be reached; nothing was sent. */
+        /** The TV could not be reached or did not answer; nothing that was said was sent. */
         Offline,
         /** The connection broke during the turn. */
         ConnectionLost,
         /** Someone at the TV cancelled the turn or took over. */
         StoppedOnTv,
-        /** The TV removed this phone, or its permission, during the turn. */
+        /** The TV removed this phone during the turn. */
         Revoked,
         /** Couchloom Cast on the TV is stopping or restarting. */
         TvShutDown,
@@ -84,7 +84,7 @@ data class Problem(
         MicPermission,
         /** The microphone could not be opened. */
         MicUnavailable,
-        /** A call or another app took the microphone. */
+        /** Android gave no sound: a call, another app, or the microphone switched off for all apps. */
         MicInterrupted,
     }
 }

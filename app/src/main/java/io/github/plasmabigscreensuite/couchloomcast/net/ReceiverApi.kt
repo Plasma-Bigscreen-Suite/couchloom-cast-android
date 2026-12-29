@@ -14,6 +14,8 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PairStartResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
 import io.github.plasmabigscreensuite.couchloomcast.core.TransferCreated
+import io.github.plasmabigscreensuite.couchloomcast.voice.AssistStatus
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceSocket
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -80,4 +82,9 @@ interface ReceiverApi {
     suspend fun history(): HistoryResponse
     suspend fun historyDelete(id: String)
     suspend fun historyClear()
+
+    // Assistant: only for a receiver with `capabilities.assist`
+    suspend fun assist(): AssistStatus
+    /** Opens the socket of one turn; what happens on it goes to [listener]. */
+    fun assistSession(listener: VoiceSocket.Listener): VoiceSocket
 }

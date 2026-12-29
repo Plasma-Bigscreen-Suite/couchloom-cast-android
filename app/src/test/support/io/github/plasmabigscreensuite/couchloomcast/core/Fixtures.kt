@@ -14,6 +14,9 @@ object Fixtures {
     /** The `value` of a documented response body in `responses/`. */
     fun response(name: String): JsonElement = WireJson.parseToJsonElement(text("responses/$name")).jsonObject["value"]!!
 
+    /** The `value` of a session message in `voice/`, or the steps of a flow in `voice/flows/`. */
+    fun voice(name: String): JsonElement = WireJson.parseToJsonElement(text("voice/$name")).jsonObject["value"]!!
+
     /** `GET /api/v1/info` as receivers up to 0.7 answer it: without `capabilities`. */
     fun olderInfo(): JsonObject = JsonObject(response("info.json").jsonObject - "capabilities")
 

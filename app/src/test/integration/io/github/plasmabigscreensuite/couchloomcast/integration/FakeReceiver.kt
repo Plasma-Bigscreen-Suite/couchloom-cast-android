@@ -27,10 +27,12 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.ByteString
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -76,7 +78,7 @@ class FakeReceiver : AutoCloseable {
         server.start(InetAddress.getByName("127.0.0.1"), 0)
     }
 
-    override fun close() { dropSockets(); server.close() }
+    override fun close() { dropSockets(); turns.forEach { it.close(1001) }; server.close() }
 
     // ---- test controls ------------------------------------------------------------------------------------
 
@@ -108,6 +110,45 @@ class FakeReceiver : AutoCloseable {
 
     /** The TV closes the connection behind each answer to this path, without saying so in the answer. */
     @Volatile var hangsUpAfter: String? = null
+
+    /**
+     * The fixture `GET /api/v1/assist` answers with. Null is a receiver from before voice: neither its info nor its
+     * snapshot mentions the assistant, and it has no such route.
+     */
+    @Volatile private var assist: String? = null
+
+    /** A receiver with voice; [allowed]: the owner lets this phone use it. */
+    @Synchronized fun offerAssist(status: String = "assist-status.json", allowed: Boolean = true) {
+        assist = status
+        val with = fixture("snapshot-device-assist.json").jsonObject
+        val you = snapshot["you"]!!.jsonObject
+        val assistant = with["you"]!!.jsonObject["permissions"]!!.jsonObject.filterKeys { it.startsWith("assist_") }.mapValues { JsonPrimitive(allowed) }
+        snapshot = JsonObject(snapshot + ("you" to JsonObject(you + ("permissions" to JsonObject(you["permissions"]!!.jsonObject + assistant)))) +
+            (if (allowed) mapOf("assist" to with["assist"]!!) else emptyMap()))
+    }
+
+    /** One turn as the TV sees it; the test plays the TV's part of it. */
+    inner class Turn : WebSocketListener() {
+        private lateinit var socket: WebSocket
+        private val open = CountDownLatch(1)
+        /** Messages as JSON and sound as bytes, in the order they came; "closed <code>" or "lost" at the end. */
+        val heard = LinkedBlockingQueue<Any>()
+        fun say(fixture: String) = send(Fixtures.voice("$fixture.json"))
+        fun send(message: JsonElement) { open.await(5, TimeUnit.SECONDS); socket.send(message.toString()) }
+        fun close(code: Int) { open.await(5, TimeUnit.SECONDS); socket.close(code, null) }
+
+        override fun onOpen(webSocket: WebSocket, response: Response) { socket = webSocket; open.countDown() }
+        override fun onMessage(webSocket: WebSocket, text: String) { heard += json.parseToJsonElement(text).jsonObject }
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) { heard += bytes.toByteArray() }
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { heard += "closed $code"; webSocket.close(code, null) }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { heard += "lost" }
+    }
+
+    /** Every session socket the phone opened. */
+    val turns = LinkedBlockingQueue<Turn>()
+
+    /** The status the session socket is refused with; null: it is not. */
+    @Volatile var assistRefusal: Int? = null
 
     /** How many of the next answers to a command are lost: the TV has the command, the phone can't know. */
     val commandAnswersCut = AtomicInteger()
@@ -199,7 +240,10 @@ class FakeReceiver : AutoCloseable {
         when {
             path == "/api/v1/info" -> return ok(JsonObject(Fixtures.olderInfo() + mapOf(
                 "tv_id" to JsonPrimitive(tvId), "pin" to JsonPrimitive(pin), "pairing" to JsonPrimitive("available")) +
-                (mirrorCapabilities?.let { mapOf("capabilities" to buildJsonObject { put("mirror", it) }) } ?: emptyMap())))
+                (if (mirrorCapabilities == null && assist == null) emptyMap() else mapOf("capabilities" to buildJsonObject {
+                    mirrorCapabilities?.let { put("mirror", it) }
+                    assist?.let { put("assist", fixture("info-assist.json").jsonObject["capabilities"]!!.jsonObject["assist"]!!) }
+                }))))
             path == "/api/v1/pair/start" -> return ok(buildJsonObject {
                 // A code typed on the phone is answered with the code both screens then show; an offer has a fixed one.
                 val typed = body?.get("code")?.let { it as? JsonPrimitive }?.contentOrNull
@@ -236,6 +280,9 @@ class FakeReceiver : AutoCloseable {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
         }).build()
         path == "/api/v1/state" -> ok(snapshot)
+        path == "/api/v1/assist" && assist != null -> ok(fixture(assist!!))
+        path == "/api/v1/assist/session" && assist != null -> assistRefusal?.let { error(it, "refused", "Not now.") }
+            ?: MockResponse.Builder().webSocketUpgrade(Turn().also { turns += it }).build()
         path == "/api/v1/history" -> ok(fixture("history.json"))
         path == "/api/v1/resolve" -> ok(resolveBody ?: fixture(resolveFixture))
         path.startsWith("/api/v1/commands/") && path.endsWith("/cancel") -> cancel(path.removeSuffix("/cancel").substringAfterLast('/'))
