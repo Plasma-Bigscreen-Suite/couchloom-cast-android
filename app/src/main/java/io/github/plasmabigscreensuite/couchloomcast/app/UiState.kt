@@ -20,6 +20,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.SharedLink
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
 import io.github.plasmabigscreensuite.couchloomcast.store.PairedTv
 import io.github.plasmabigscreensuite.couchloomcast.store.Settings
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceUi
 
 sealed interface Connection {
     data object None : Connection
@@ -158,6 +159,7 @@ data class AppUi(
     val history: HistoryUi = HistoryUi(),
     val notice: String? = null,
     val quick: QuickShareUi? = null,
+    val voice: VoiceUi = VoiceUi(),
     val settings: Settings.Values = Settings.Values(),
 ) {
     val activeTv: PairedTv? get() = tvs.firstOrNull { it.tvId == activeTvId }
