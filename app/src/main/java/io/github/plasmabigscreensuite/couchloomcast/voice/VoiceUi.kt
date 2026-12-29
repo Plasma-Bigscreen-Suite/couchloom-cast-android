@@ -55,7 +55,7 @@ data class Problem(
         NotInstalled, Outdated, NotConfigured, Disconnected, Locked,
         /** The assistant on the TV stopped during the turn. */
         AssistGone,
-        /** The sound did not get through quickly enough to be understood. */
+        /** The sound did not get through quickly enough: to the TV, or from there to Home Assistant. Not the person's doing. */
         Stalled,
         /** The TV doesn't offer this way of asking or answering. */
         Unsupported,

@@ -341,20 +341,45 @@ class VoiceControllerTest {
 
     // ---- in the app -------------------------------------------------------------------------------------
 
-    @Test fun theAppControllerTellsItAboutTheActiveTv() = test {
+    /** The whole app below its screens, connected to a TV with an assistant. */
+    private inner class App(scope: TestScope) {
         val api = FakeReceiverApi(WireJson.decodeFromJsonElement<Snapshot>(Fixtures.response("snapshot-device-assist.json")))
-        api.onInfo = { WireJson.decodeFromJsonElement(Fixtures.response("info-assist.json")) }
+            .apply { onInfo = { WireJson.decodeFromJsonElement(Fixtures.response("info-assist.json")) } }
         val store = TvStore(MemoryPrefs(), PlainSealer())
         val settings = Settings(MemoryPrefs())
+        val mic = FakeMicrophone()
         val reader = object : SourceReader {
             override fun describe(item: SharedItem) = SourceMeta("clip.mp4", 0, "video/mp4")
             override fun open(item: SharedItem) = ByteArrayInputStream(ByteArray(0))
         }
         val tvId = api.snapshot.tv.id
-        store.add(tvId, "Living Room TV", "192.0.2.10", 8771, "pin", "d-1", "tok-1")
-        val c = AppController(backgroundScope, store, settings, reader, { "Alex’s Pixel" }, FakeMicrophone(), { currentTime }) { _, _ -> api }
-        runCurrent()
-        c.acquire("app"); runCurrent()
+        init { store.add(tvId, "Living Room TV", "192.0.2.10", 8771, "pin", "d-1", "tok-1") }
+        val c = AppController(scope.backgroundScope, store, settings, reader, { "Alex’s Pixel" }, mic, { scope.currentTime }) { _, _ -> api }
+        init { scope.runCurrent(); c.acquire("app"); scope.runCurrent() }
+    }
+
+    /** Turning the phone replaces the Activity: the old one lets go of the app and the next one takes it, and nobody left. */
+    @Test fun aTurnSurvivesTheActivityThatStartedIt() = test {
+        val app = App(this)
+        val v = app.c.voice.apply { voiceOptIn(true); voiceMicPermission(true); voiceForeground(true) }
+        v.voicePress(); v.voiceRelease(); runCurrent()
+        val tv = app.api.voice.single()
+        tv.open(); runCurrent(); tv.fixture("ready-listening"); runCurrent()
+        app.mic.hear(); runCurrent()
+        app.c.release("app"); app.mic.hear(); advanceTimeBy(500); app.c.acquire("next")
+        v.voiceMicPermission(true); v.voiceForeground(true); runCurrent()
+        app.mic.hear(); runCurrent()
+        assertEquals("one recording, and no gap", listOf(0, 1, 2), tv.audio.map(FakeMicrophone::number))
+        assertEquals(listOf(1, Phase.Listening), listOf(app.mic.opens, app.c.ui.value.voice.phase))
+        tv.fixture("state"); tv.fixture("result"); runCurrent()
+        assertEquals(Phase.Done, app.c.ui.value.voice.phase)
+        assertEquals("one socket", 1, app.api.voice.size)
+        assertFalse(app.mic.open)
+    }
+
+    @Test fun theAppControllerTellsItAboutTheActiveTv() = test {
+        val app = App(this)
+        val api = app.api; val c = app.c; val settings = app.settings; val tvId = app.tvId
         assertEquals(Availability.Ready, c.ui.value.voice.availability)
         assertTrue(c.ui.value.voice.canSpeak)
         // The assistant loses Home Assistant: the TV says so, and the phone asks what is left.

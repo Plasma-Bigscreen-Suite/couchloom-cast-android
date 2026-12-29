@@ -41,8 +41,26 @@ class VoiceProtocolTest {
         assertEquals("turn off the light", VoiceOut.clean(" turn off\nthe light\t"))
         assertEquals("", VoiceOut.clean(" \n\u0000 \u0085"))
         val refused = Fixtures.voice("invalid/control-character.json").jsonObject["text"]!!.jsonPrimitive.content
-        assertTrue(refused.any(Char::isISOControl))
-        assertTrue(VoiceOut.clean(refused).none(Char::isISOControl))
+        assertFalse(taken.matches(refused))
+        assertEquals("turn off the light", VoiceOut.clean(refused))
+        assertEquals("", VoiceOut.clean(Fixtures.voice("invalid/empty-text.json").jsonObject["text"]!!.jsonPrimitive.content))
+        val long = VoiceOut.clean(Fixtures.voice("invalid/text-too-long.json").jsonObject["text"]!!.jsonPrimitive.content)
+        assertTrue("still too long, which the app says itself", long.codePointCount(0, long.length) > VoiceOut.TEXT_MAX)
+    }
+
+    /** What the receiver takes as a text: `couchloom_protocol/schemas.py`. */
+    private val taken = Regex("[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff]+")
+
+    @Test fun pastedLineAndParagraphSeparatorsAndHalvesOfCharactersBecomeSpaces() {
+        for (c in listOf("\u2028", "\u2029", "\r\n", "\u0085", "\u007f", "\ud83d", "\udca1", "\udca1\ud83d")) {
+            val text = "lights${c}off$c"
+            assertFalse(taken.matches(text))
+            val clean = VoiceOut.clean(text)
+            assertTrue(taken.matches(clean))
+            assertEquals("lights off", clean.replace(Regex(" +"), " "))
+        }
+        assertEquals("whole characters stay", "lights \ud83d\udca1 är aus", VoiceOut.clean("lights \ud83d\udca1 är aus"))
+        assertEquals("", VoiceOut.clean("\u2028\ud83d\u2029"))
     }
 
     @Test fun understandsEveryMessageOfTheContract() {

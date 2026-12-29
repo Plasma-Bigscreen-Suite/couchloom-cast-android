@@ -53,8 +53,11 @@ object VoiceOut {
     val audioEnd: JsonObject = buildJsonObject { put("type", "audio_end") }
     val cancel: JsonObject = buildJsonObject { put("type", "cancel") }
 
-    /** Typed text as the TV takes it: control characters (a pasted line break) become spaces. */
-    fun clean(text: String): String = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+    /** Typed text as the TV takes it, in one line: line breaks, control characters and halves of a character become spaces. */
+    fun clean(text: String): String = text.codePoints().toArray().map { if (Character.getType(it).toByte() in REFUSED) ' '.code else it }
+        .toIntArray().let { String(it, 0, it.size) }.trim()
+
+    private val REFUSED = setOf(Character.CONTROL, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.SURROGATE)
 }
 
 /** What the TV says on the session socket. Types and keys this app doesn't know are ignored. */
