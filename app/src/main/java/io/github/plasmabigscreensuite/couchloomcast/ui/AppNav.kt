@@ -483,12 +483,12 @@ fun CouchloomNav(
                     controller.showMirrorDetails(details)
                     onStopOrDispose { controller.showMirrorDetails(false) }
                 }
-                MirrorScreen(tvName, ui.mirror.phase.name.lowercase().let { if (it == "awaiting_consent") "idle" else it }, ui.mirror.message,
+                MirrorScreen(tvName, ui.mirror.phase.name.lowercase().let { if (it == "awaiting_consent") "idle" else it }, ui.mirror.message, ui.mirror.waiting,
                     onContinue = { controller.mirrorPhase(MirrorUi.Phase.AWAITING_CONSENT); host.requestMirrorConsent() },
                     onStop = host::stopMirror, onClose = { nav.popBackStack() },
                     profile = MirrorProfile.of(ui.settings.mirrorProfile), quality = ui.mirror.quality, onQuality = { go(Routes.MIRROR_QUALITY) },
                     detailsOpen = details, details = ui.mirror.details, onDetails = { details = it },
-                    audio = MirrorAudio.switch(Build.VERSION.SDK_INT, ui.settings.mirrorAudio, ui.tvPlaysAudio, ui.mirrorAudio.included, ui.mirrorAudio.note, ui.snapshot?.mirror?.audio),
+                    audio = MirrorAudio.switch(Build.VERSION.SDK_INT, ui.settings.mirrorAudio, ui.tvPlaysAudio, ui.mirrorAudio.included, ui.mirrorAudio.note, ui.snapshot?.mirror?.audio, ui.mirror.waiting),
                     onAudio = { controller.setSetting("mirror_audio", it) })
             }
             composable(Routes.MIRROR_QUALITY) {

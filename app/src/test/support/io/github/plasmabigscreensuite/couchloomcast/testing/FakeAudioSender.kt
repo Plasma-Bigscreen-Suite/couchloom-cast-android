@@ -15,6 +15,7 @@ class FakeAudioSender(var available: AudioAvailability = AudioAvailability.Avail
     override suspend fun soundAhead() = ahead
     override fun start(projection: MediaProjection): Boolean { calls += "start"; return starts }
     override fun setEnabled(enabled: Boolean) { calls += "enabled $enabled" }
+    override fun rest(on: Boolean) { calls += "rest $on" }
     override fun stop() { calls += "stop" }
     override fun deviceModule(): AudioDeviceModule = throw UnsupportedOperationException("no libwebrtc here")
     override fun attach(factory: PeerConnectionFactory, peer: PeerConnection, streamId: String) { calls += "attach $streamId" }

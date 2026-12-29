@@ -73,6 +73,11 @@ interface MirrorTransport {
     fun resize(width: Int, height: Int)
     /** The bitrate stays at least this high, whatever the TV's estimate says ([MirrorRateControl]). */
     fun setFloor(kbps: Int)
+    /**
+     * True: nobody sees or hears the mirror for now, so capture and sending stop. The connection, the
+     * screen's consent and the capture's size stay, and false goes on with the present screen.
+     */
+    fun rest(on: Boolean)
     /** The video's statistics, once, on any thread; never called when there are none. */
     fun stats(result: (List<MirrorStat>) -> Unit)
     fun stop()
@@ -93,6 +98,9 @@ class MirrorService : Service() {
     private var signalJob: Job? = null
     private var goneJob: Job? = null
     private var lostJob: Job? = null
+    private var waitJob: Job? = null
+    /** The TV shows something else: the session is kept, and nothing is captured. */
+    private var waiting = false
     private var plan: MirrorPlan? = null
     private var rate: MirrorRateControl? = null
     /** The size of what is shared, before it is made to fit [plan]. */
@@ -179,7 +187,8 @@ class MirrorService : Service() {
                 (application as CouchloomApplication).controller.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = mirrorId, quality = plan?.summary)
                 wifiLock.acquire()
                 watch()
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Your screen is visible on the TV"))
+                notify(LIVE_TEXT)
+                mirrorId?.let { waitJob = (application as CouchloomApplication).controller.mirrorWaits(it).onEach(::rest).launchIn(scope) }
             }
             is MirrorLink.Step.Wait -> {
                 // Nothing streams, so nothing needs the lock while the phone waits for the TV's reason.
@@ -187,11 +196,29 @@ class MirrorService : Service() {
                 lostJob?.cancel()
                 lostJob = scope.launch { delay(step.ms); apply(link?.lost()) }
             }
-            MirrorLink.Step.Resumed -> { lostJob?.cancel(); wifiLock.acquire() }
+            MirrorLink.Step.Resumed -> { lostJob?.cancel(); if (!waiting) wifiLock.acquire() }
             is MirrorLink.Step.End -> finish(step.message)
             null -> {}
         }
     }
+
+    /**
+     * The TV shows something else ([on]), or the mirror again. Meanwhile the phone does nothing but
+     * keep the connection and the consent, for as long as the TV keeps the mirror.
+     */
+    private fun rest(on: Boolean) {
+        if (on == waiting) return
+        waiting = on
+        Log.i(TAG, if (on) "the TV shows something else: waiting" else "the TV shows the mirror again")
+        if (on) wifiLock.release() else wifiLock.acquire()
+        sample = null
+        transport?.rest(on)
+        (application as CouchloomApplication).controller.mirrorWaiting(on)
+        if (on) notify("The TV is showing something else", "Mirroring is waiting") else notify(LIVE_TEXT)
+    }
+
+    private fun notify(text: String, title: String = LIVE_TITLE) =
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text, title))
 
     /**
      * The shared content changed size. The capture follows at once; more changes right after it
@@ -228,6 +255,7 @@ class MirrorService : Service() {
         watching = scope.launch {
             while (isActive) {
                 delay(WATCH_MS)
+                if (waiting) continue
                 transport?.stats { stats -> scope.launch { measured(MirrorSample.of(stats, SystemClock.elapsedRealtime() / 1000.0)) } }
                 if (controller.ui.value.mirror.detailsOpen) controller.mirrorTvStats()
             }
@@ -235,7 +263,7 @@ class MirrorService : Service() {
     }
 
     private fun measured(now: MirrorSample) {
-        val t = transport ?: return
+        val t = transport?.takeIf { !waiting } ?: return
         rate?.update(now, now.at)?.let { next ->
             Log.i(TAG, "bitrate floor ${next.floorKbps} kbit/s, size 1/${next.reduce}")
             t.setFloor(next.floorKbps)
@@ -274,6 +302,7 @@ class MirrorService : Service() {
         signalJob?.cancel()
         goneJob?.cancel()
         lostJob?.cancel()
+        waitJob?.cancel()
         watching?.cancel()
         turning?.cancel()
         Log.i(TAG, if (failure != null) "mirror ended: $failure" else "mirror stopped")
@@ -295,7 +324,7 @@ class MirrorService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(text: String): Notification {
+    private fun notification(text: String, title: String = LIVE_TITLE): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Screen mirroring", NotificationManager.IMPORTANCE_LOW))
@@ -304,7 +333,7 @@ class MirrorService : Service() {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_MIRROR), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_cast)
-            .setContentTitle("Mirroring to your TV")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(open)
@@ -319,6 +348,8 @@ class MirrorService : Service() {
         private const val CHANNEL = "mirror"
         private const val NOTIFICATION_ID = 42
         private const val TAG = "CouchloomMirror"
+        private const val LIVE_TITLE = "Mirroring to your TV"
+        private const val LIVE_TEXT = "Your screen is visible on the TV"
         const val CONNECT_WAIT_MS = 25_000L
         private const val TURN_WAIT_MS = 400L
         private const val WATCH_MS = 1_000L

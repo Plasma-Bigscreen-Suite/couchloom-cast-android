@@ -53,6 +53,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -907,7 +908,10 @@ class AppController(
     // ---- mirror --------------------------------------------------------------------------------------------
 
     fun mirrorPhase(phase: MirrorUi.Phase, message: String? = null, mirrorId: String? = null, quality: String? = null) =
-        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId, quality, it.mirror.detailsOpen)) }
+        _ui.update { it.copy(mirror = MirrorUi(phase, message, mirrorId ?: it.mirror.mirrorId, quality = quality, detailsOpen = it.mirror.detailsOpen)) }
+
+    /** The live mirror waits while the TV shows something else, or is shown again. What was measured before says nothing now. */
+    fun mirrorWaiting(on: Boolean) = _ui.update { it.copy(mirror = it.mirror.copy(waiting = on, details = emptyList(), tvStats = null)) }
 
     fun setMirrorProfile(profile: MirrorProfile) = settings.setString("mirror_profile", profile.id)
 
@@ -931,7 +935,7 @@ class AppController(
             val tv = mirrorCapabilities(a)
             val withAudio = audio && tv?.audio == true
             val ahead = if (withAudio && tv?.soundAhead == true) soundAhead() else null
-            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio, ahead) })
+            val created = a.mirrorStart(CommandIds.new(), tv?.let { MirrorOptions(profile.id, withAudio, ahead, background = it.background) })
             MirrorSession(created.mirrorId, MirrorPlan.of(profile, ability, tv, withAudio && created.audio))
         } catch (e: CancellationException) {
             throw e
@@ -990,6 +994,13 @@ class AppController(
         val presence = MirrorPresence(id)
         return _ui.mapNotNull { presence.update(it.snapshot, it.connection == Connection.Online) }.take(1)
     }
+
+    /**
+     * Whether the TV lets mirror [id] wait while it shows something else (CONTRACT §16), whenever that
+     * changes. While the control connection is down, the last word stands until the TV gives another.
+     */
+    fun mirrorWaits(id: String): Flow<Boolean> =
+        _ui.mapNotNull { ui -> ui.snapshot?.mirror?.takeIf { it.mirrorId == id }?.let { it.background == true } }.distinctUntilChanged()
 
     /** Signalling goes over the authenticated events socket of this same session. */
     fun sendMirrorSignal(mirrorId: String, payload: JsonObject): Boolean {

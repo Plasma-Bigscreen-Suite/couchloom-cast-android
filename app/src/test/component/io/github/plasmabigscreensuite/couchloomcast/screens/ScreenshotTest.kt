@@ -187,6 +187,11 @@ class ScreenshotTest {
         MirrorScreen("Living Room TV", "idle", null, audio = MirrorAudio.switch(34, wanted = true, tvPlays = true))
     }
 
+    @Test fun p19MirrorWaiting() = shot("P19-screen-mirroring-waiting") {
+        MirrorScreen("Living Room TV", "live", null, waiting = true, quality = "Automatic: up to 720p, 30 frames a second",
+            audio = MirrorAudio.switch(34, wanted = true, tvPlays = true, included = true, tvAudio = "off", waiting = true))
+    }
+
     @Test fun p19MirrorAudioUnavailable() = shot("P19-screen-mirroring-audio-unavailable") {
         MirrorScreen("Living Room TV", "live", null, quality = "Automatic: up to 720p, 30 frames a second", audio = MirrorAudio.switch(34, wanted = true, tvPlays = true, included = false, note = MirrorAudio.NOT_ALLOWED))
     }

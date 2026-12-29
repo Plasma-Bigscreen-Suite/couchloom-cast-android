@@ -185,6 +185,15 @@ class WebRtcMirrorTransport(private val context: Context, private val audio: Mir
 
     override fun resize(width: Int, height: Int) { capturer?.resize(width, height) }
 
+    /**
+     * The picture stops at its source: no frame comes, so the encoder has nothing to do and nothing is
+     * sent. When the TV shows the mirror again it asks for a whole picture itself (a PLI).
+     */
+    override fun rest(on: Boolean) {
+        capturer?.rest(on)
+        if (plan?.audio == true) audio.rest(on)
+    }
+
     override fun stop() {
         listener = null
         audio.stop()

@@ -18,8 +18,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-/** What the phone tells a TV about a mirror it starts. [soundAhead]: only for a TV whose capabilities take it. */
-data class MirrorOptions(val profile: String, val audio: Boolean, val soundAhead: Double? = null)
+/**
+ * What the phone tells a TV about a mirror it starts. [soundAhead] and [background] (this phone shows
+ * its person that the mirror waits) are only for a TV whose capabilities take them.
+ */
+data class MirrorOptions(val profile: String, val audio: Boolean, val soundAhead: Double? = null, val background: Boolean = false)
 
 /**
  * What the app asks of one TV (`/api/v1` and the events socket, CONTRACT §10). [CastApi] speaks it
