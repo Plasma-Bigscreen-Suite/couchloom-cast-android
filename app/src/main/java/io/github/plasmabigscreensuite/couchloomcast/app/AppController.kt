@@ -49,6 +49,9 @@ import io.github.plasmabigscreensuite.couchloomcast.store.Settings
 import io.github.plasmabigscreensuite.couchloomcast.store.TvStore
 import io.github.plasmabigscreensuite.couchloomcast.transfer.SourceReader
 import io.github.plasmabigscreensuite.couchloomcast.transfer.TransferUploader
+import io.github.plasmabigscreensuite.couchloomcast.voice.Microphone
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceController
+import io.github.plasmabigscreensuite.couchloomcast.voice.VoiceTv
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -59,8 +62,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
@@ -86,6 +93,9 @@ class AppController(
     private val settings: Settings,
     private val reader: SourceReader,
     private val deviceName: () -> String,
+    microphone: Microphone? = null,
+    elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
+    voiceLog: (String) -> Unit = {},
     private val apiFactory: (Endpoint, (String) -> Unit) -> ReceiverApi,
 ) {
     private val _ui = MutableStateFlow(AppUi(tvs = store.tvs.value, settings = settings.values.value,
@@ -111,9 +121,25 @@ class AppController(
     private var pairApi: ReceiverApi? = null
     private var transferJob: Job? = null
 
+    /** The TV's assistant, spoken or typed to from this phone. What it shows is [AppUi.voice]. */
+    val voice = VoiceController(scope, settings, microphone, elapsed, voiceLog)
+
     init {
         scope.launch { store.tvs.collect { list -> _ui.update { it.copy(tvs = list) } } }
         scope.launch { settings.values.collect { v -> _ui.update { it.copy(settings = v) } } }
+        voice.ui.onEach { v -> _ui.update { it.copy(voice = v) } }.launchIn(scope)
+        _ui.map(::voiceTv).distinctUntilChanged().onEach(voice::onTv).launchIn(scope)
+    }
+
+    /** The active TV for [voice]; null without one, or when it is not to be talked to. */
+    private fun voiceTv(u: AppUi): VoiceTv? {
+        val link = when (u.connection) {
+            Connection.Online -> VoiceTv.Link.ONLINE
+            is Connection.Offline -> VoiceTv.Link.OFFLINE
+            Connection.None, Connection.Connecting -> VoiceTv.Link.WAITING
+            Connection.IdentityChanged, Connection.Revoked -> return null
+        }
+        return u.activeTvId?.let { VoiceTv(it, link, api, u.snapshot?.you?.permissions, u.snapshot?.assist) }
     }
 
     // ---- lifecycle: connect only while visible -------------------------------------------------
@@ -771,6 +797,7 @@ class AppController(
     fun forget(tvId: String) {
         if (_ui.value.activeTvId == tvId) disconnect()
         store.remove(tvId)
+        settings.setVoiceDestination(tvId, null)
         _ui.update { u -> u.copy(activeTvId = if (u.activeTvId == tvId) u.tvs.firstOrNull { it.tvId != tvId }?.tvId else u.activeTvId) }
     }
 

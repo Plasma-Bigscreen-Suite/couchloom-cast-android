@@ -42,6 +42,7 @@ object SnapshotReducer {
                     Folded.Updated(next.copy(transfers = next.transfers.filter { it.transferId != t.transferId } + t))
                 }
                 "text_input" -> Folded.Updated(next.copy(textInput = WireJson.decodeFromJsonElement<TextInputState>(data)))
+                "assist" -> Folded.Updated(next.copy(assist = WireJson.decodeFromJsonElement<AssistState>(data)))
                 "history" -> Folded.Updated(next.copy(history = (data as? JsonArray)?.map { WireJson.decodeFromJsonElement<HistoryRow>(it) } ?: next.history))
                 "command" -> {
                     val o = data as JsonObject

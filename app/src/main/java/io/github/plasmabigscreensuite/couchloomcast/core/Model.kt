@@ -200,6 +200,10 @@ data class Permissions(
     val remote: Boolean = false,
     val privateAlbums: Boolean = false,
     val history: Boolean = false,
+    /** The assistant: any use, this phone's microphone, typed requests. Null on a receiver without voice. */
+    val assistUse: Boolean? = null,
+    val assistRemoteAudio: Boolean? = null,
+    val assistText: Boolean? = null,
 )
 
 @Serializable
@@ -219,6 +223,10 @@ data class Cec(val connected: Boolean = false, val tvPower: String = "unknown", 
 
 @Serializable
 data class ReceiverInfo(val state: String = "ready", val browserOrigin: String? = null, val cec: Cec? = null)
+
+/** Whether the TV's assistant can be used now, and if not, why; only for a phone that may use it. */
+@Serializable
+data class AssistState(val available: Boolean = false, val reason: String? = null)
 
 /** Optional focused-text-field report; text entry is offered only while this says so. */
 @Serializable
@@ -241,6 +249,7 @@ data class Snapshot(
     val history: List<HistoryRow> = emptyList(),
     val you: You? = null,
     val textInput: TextInputState? = null,
+    val assist: AssistState? = null,
 )
 
 @Serializable
@@ -338,7 +347,11 @@ data class InfoResponse(
 )
 
 @Serializable
-data class TvCapabilities(val mirror: MirrorCapabilities? = null)
+data class TvCapabilities(
+    val mirror: MirrorCapabilities? = null,
+    /** There at all: the receiver has the assistant's routes. It says nothing about the assistant itself, or who may use it. */
+    val assist: JsonObject? = null,
+)
 
 @Serializable
 data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false, val soundAhead: Boolean = false)

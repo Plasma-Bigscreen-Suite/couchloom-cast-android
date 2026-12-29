@@ -61,6 +61,18 @@ The phone and the TV talk to each other directly, with no STUN or TURN server. O
 
 While a mirror is live the app holds Android's low-latency Wi-Fi lock (before Android 10 the high-performance one, on Android 10 to 13 both). Android 14 and later apply it only while the screen is on and Couchloom Cast itself is in front, so it doesn't help while you mirror another app; Android's own Wi-Fi scans can then still cause short pauses.
 
+## Voice
+
+A TV whose receiver offers its assistant takes requests from this phone, spoken or typed, once its owner allows the phone to on the TV. The speech goes straight to the TV over the same pinned connection as everything else, and the assistant there does the rest.
+
+- **The microphone is off until you turn it on**, in the app and in Android. Allowing Android's permission for a mirror's sound does not turn it on.
+- **Tap** and speak: the TV hears when you are done, or tap again. **Hold** (0.4 s or longer) and speak: letting go ends it. The phone records from the press on, and what you say before the TV is ready is sent first. If the TV has not answered after 2 s of speech, the request ends and says so.
+- **It stops** when you cancel, leave the app or lock the phone, when a call or another app takes the microphone, when a permission is withdrawn, and when the connection breaks. There is no service: nothing listens in the background, and the answer to a question takes another press.
+- **A request is never sent twice.** When the connection breaks after you finished speaking, the app says that the TV may have done it.
+- **Nothing is kept.** The app writes no sound or text anywhere. For each request the log has one line with times and sizes (`adb logcat -s CouchloomVoice`).
+- **Which microphone**: the phone's own, or that of a wired or USB headset. A Bluetooth headset's is not used: its call-like link takes a second or more to start.
+- While you speak, other apps' playback pauses. A mirror with device audio goes on; its sound may be silent for that moment.
+
 ## Updates
 
 A release build keeps itself up to date from this repository's GitHub releases.
@@ -228,7 +240,7 @@ Robolectric downloads its Android runtime jars (API 29, 33 and 34) the first tim
 | `CAMERA` | Scan the pairing QR code on the TV. It is decoded on the phone with ZXing; no image leaves the phone. Optional: you can type the code instead. |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Show TV playback controls on the lock screen and in the notification shade while something you cast is playing. It stops when playback ends, when you turn off *Media controls*, or after the app has been idle. |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Screen mirroring. Android asks for consent every time, and a notification with **Stop** stays up while mirroring. |
-| `RECORD_AUDIO` | Only for **Share device audio** while mirroring. Android requires it to capture what the phone plays (Android 10 and later) and asks when you start mirroring with the switch on; the switch is off until you turn it on. The app never opens the microphone. Denied: the TV shows the picture without audio. |
+| `RECORD_AUDIO` | For two separate things, each off until you turn it on. **Share device audio** while mirroring: Android requires it to capture what the phone plays (Android 10 and later) and asks when you start mirroring with the switch on. That is never the microphone; denied, the TV shows the picture without audio. **Talking to the TV's assistant**: the microphone, only from the press of its button to the end of what you say ([Voice](#voice)). Denied: you can still type. |
 | `POST_NOTIFICATIONS` | Those two notifications, and the update notifications (an update waits for your confirmation, or for installs from this app to be allowed). Asked for on Android 13 and later right before mirroring starts. If it is denied, those notifications do not appear, but the app keeps working; App updates shows the same state. |
 | `REQUEST_INSTALL_PACKAGES` | Install a verified update from this app's GitHub releases ([Updates](#updates)). Android also needs you to allow **Install unknown apps** for Couchloom Cast once. |
 | `UPDATE_PACKAGES_WITHOUT_USER_ACTION` | Android 12 and later: install those updates without asking each time, once Couchloom Cast installed itself. |
@@ -272,6 +284,7 @@ sh tools/refresh-contract.sh ../couchloom-cast   # path to a couchloom-cast chec
 | `app/src/main/java/…/media` | Media3 session that mirrors TV playback onto the phone's controls. |
 | `app/src/main/java/…/mirror` | MediaProjection plus WebRTC screen mirroring. |
 | `app/src/main/java/…/mirror/audio` | What the phone plays, as a stereo Opus track of the same WebRTC session. libwebrtc can only open the microphone, so `PlaybackRecordTransform` in `app/build.gradle.kts` points its recorder at the playback capture instead. |
+| `app/src/main/java/…/voice` | Requests to the TV's assistant: the microphone, one turn at a time, and its socket. Shares nothing with `mirror/audio` (`VoiceSeparationTest`). |
 | `app/src/main/java/…/transfer` | Chunked local file transfer. |
 | `app/src/main/java/…/qr` | CameraX and ZXing QR scanning. |
 | `app/src/main/java/…/update` | Self-update: GitHub release check, checksum and signer verification, PackageInstaller session, daily WorkManager job. |
