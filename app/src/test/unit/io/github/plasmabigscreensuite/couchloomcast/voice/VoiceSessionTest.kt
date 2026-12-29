@@ -303,6 +303,9 @@ class VoiceSessionTest {
             assertEquals(reason, Problem(code), t.failure)
             assertFalse(t.mic.open)
         }
+        for ((name, code) in listOf("cancelled-revoked" to Problem.Code.Revoked, "cancelled-permission" to Problem.Code.NotAllowed)) {
+            assertEquals(name, Problem(code), Turn(this).listening().apply { fixture(name) }.failure)
+        }
         val sent = Turn(this).listening().apply { fixture("state"); fixture("cancelled-tv") }
         assertEquals(Problem(Problem.Code.StoppedOnTv, actionMayHaveRun = true), sent.failure)
     }
