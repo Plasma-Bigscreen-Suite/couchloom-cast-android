@@ -1,6 +1,6 @@
 # Where contract/fixtures came from. Written by tools/refresh-contract.sh; do not edit.
 source=Plasma-Bigscreen-Suite/couchloom-cast protocol/fixtures
-commit=6403a8a20d1876bcb432832e5ad3a66822cd645e
+commit=c3f0d7970382fd935ba8aab36d31f5799dbb944d
 contract=Couchloom Cast contract, version 1
 protocol=1
 couchloom-protocol=1.0.0

@@ -292,6 +292,25 @@ class MoreScreensTest {
         assertEquals(listOf("continue", "stop", "stop", "continue", "close"), taps)
     }
 
+    @Test fun aWaitingMirrorSaysThatNobodySeesIt() {
+        var waiting by mutableStateOf(true)
+        rule.show {
+            MirrorScreen("Living Room TV", "live", null, waiting = waiting, onStop = { taps += "stop" }, quality = "Balanced", detailsOpen = true,
+                audio = MirrorAudio.switch(34, wanted = true, tvPlays = true, included = true, tvAudio = "off", waiting = waiting))
+        }
+        rule.onNodeWithText("Waiting for Living Room TV").assert(isLivePolite())
+        rule.onNodeWithText("The TV is showing something else. Your screen comes back when Couchloom Cast is open on the TV again.").assertIsDisplayed()
+        rule.onNodeWithText("Your phone screen will be visible to everyone watching the TV.").assertDoesNotExist()
+        rule.onNodeWithText(MirrorAudio.WAITING).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Nothing to measure while mirroring waits").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Stop mirroring").performClick()
+        waiting = false
+        rule.onNodeWithText("Mirroring to Living Room TV").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Your phone screen will be visible to everyone watching the TV.").assertIsDisplayed()
+        rule.onNodeWithText("Measuring…").performScrollTo().assertIsDisplayed()
+        assertEquals(listOf("stop"), taps)
+    }
+
     @Test fun mirrorQualityAndDetails() {
         var phase by mutableStateOf("idle")
         var quality by mutableStateOf<String?>(null)

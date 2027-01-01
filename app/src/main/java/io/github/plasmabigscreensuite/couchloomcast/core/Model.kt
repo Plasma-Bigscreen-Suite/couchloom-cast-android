@@ -171,6 +171,8 @@ data class MirrorState(
     val height: Int? = null,
     /** `off`, `playing` or `unavailable`; absent on older receivers. */
     val audio: String? = null,
+    /** The TV shows something else: the mirror is connected, but neither shown nor heard. Absent when it cannot wait. */
+    val background: Boolean? = null,
 )
 
 @Serializable
@@ -341,7 +343,7 @@ data class InfoResponse(
 data class TvCapabilities(val mirror: MirrorCapabilities? = null)
 
 @Serializable
-data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false, val soundAhead: Boolean = false)
+data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<String> = emptyList(), val stats: Boolean = false, val soundAhead: Boolean = false, val background: Boolean = false)
 
 @Serializable
 data class AndroidApk(

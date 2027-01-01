@@ -38,6 +38,8 @@ import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpCapabilities
+import org.webrtc.RtpParameters
+import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.lang.invoke.MethodHandle
@@ -118,9 +120,29 @@ class RecordTimestamps : Interceptor(MethodRef(AudioRecord::class.java, "getTime
 
 @Implements(RtpTransceiver::class)
 class ShadowTransceiver {
+    @Implementation fun getSender(): RtpSender = Shadow.newInstanceOf(RtpSender::class.java)
     @Implementation fun setCodecPreferences(codecs: List<RtpCapabilities.CodecCapability>) { preferred = codecs.map { it.name } }
 
     companion object { var preferred: List<String>? = null }
+}
+
+/** As libwebrtc: parameters are a copy, and only setting them changes anything. */
+@Implements(RtpSender::class)
+class ShadowSender {
+    @Implementation fun getParameters(): RtpParameters = Shadow.newInstanceOf(RtpParameters::class.java).also {
+        ReflectionHelpers.setField(it, "encodings", mutableListOf(RtpParameters.Encoding(null, active, null)))
+    }
+    @Implementation fun setParameters(p: RtpParameters): Boolean {
+        val next = p.encodings.single().active
+        if (next != active) { active = next; sending!!(next) }
+        return true
+    }
+
+    companion object {
+        var active = true
+        /** What the native side does when the sound starts or stops being sent. */
+        var sending: ((Boolean) -> Unit)? = null
+    }
 }
 
 @Implements(MediaStreamTrack::class)
@@ -152,7 +174,7 @@ class BackedBuffers : Interceptor(MethodRef(ByteBuffer::class.java, "allocateDir
  */
 @RunWith(LibwebrtcRunner::class)
 @Config(sdk = [34], application = Application::class, instrumentedPackages = ["org.webrtc"], shadows = [ShadowRecordBuilder::class,
-    ShadowWebRtcAudioRecord::class, ShadowFactory::class, ShadowPeer::class, ShadowTransceiver::class, ShadowTrack::class])
+    ShadowWebRtcAudioRecord::class, ShadowFactory::class, ShadowPeer::class, ShadowTransceiver::class, ShadowSender::class, ShadowTrack::class])
 class WebRtcAudioRecordTest {
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val source by lazy { PlaybackAudioSource(app) }
@@ -176,6 +198,9 @@ class WebRtcAudioRecordTest {
             recordingCalls += on
             if (!on && ReflectionHelpers.getField<Any?>(input, "audioThread") != null) call("stopRecording")
         }
+        // Likewise: the last stream that stops sending ends the recording, and one that starts makes a new one.
+        ShadowSender.active = true
+        ShadowSender.sending = { on -> if (on) { if (init() > 0) call("startRecording") } else call("stopRecording") }
         ShadowRecordBuilder.reset()
         ShadowWebRtcAudioRecord.delivered.clear()
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
@@ -295,6 +320,41 @@ class WebRtcAudioRecordTest {
         assertTrue(next()!!.all { it == 7.toByte() })
         assertEquals("the same record all along", 1, built.size)
         call("stopRecording")
+    }
+
+    /** Nothing is read while the TV shows something else; afterwards the same consent gives a new record. */
+    @Test fun aMirrorThatWaitsRecordsNothing() {
+        val p = projection()
+        source.start(p); attach(); init(); call("startRecording"); next()
+        sender.rest(true)
+        assertEquals(0, recorderThreads())
+        assertEquals(AudioRecord.STATE_UNINITIALIZED, built.single().record.state)
+        ShadowWebRtcAudioRecord.delivered.clear()
+        sender.setEnabled(false); sender.setEnabled(true)
+        assertNull("the switch starts nothing", ShadowWebRtcAudioRecord.delivered.poll(100, TimeUnit.MILLISECONDS))
+        sender.rest(false)
+        assertTrue(next()!!.all { it == 7.toByte() })
+        assertEquals(2, built.size)
+        assertNull("never the microphone", built.last().audioSource)
+        assertSame("the consent of the session", p, built.last().projection)
+        assertEquals(0, failures)
+        sender.stop()
+        assertEquals(AudioRecord.STATE_UNINITIALIZED, built.last().record.state)
+        // After the end there is nothing to rest or to wake.
+        sender.rest(true); sender.rest(false)
+        assertEquals(2, built.size)
+        assertTrue(crashes.isEmpty())
+    }
+
+    /** Android may refuse the new record. That is the end of the sound, not of the app. */
+    @Test fun aCaptureAndroidRefusesAfterTheWaitIsReported() {
+        source.start(projection()); attach(); init(); call("startRecording"); next()
+        sender.rest(true)
+        ShadowRecordBuilder.refusal = SecurityException("not any more")
+        sender.rest(false)
+        assertEquals(1, failures)
+        assertEquals(1, built.size)
+        assertTrue(crashes.isEmpty())
     }
 
     @Test fun withoutASessionThereIsNoRecordAtAll() {

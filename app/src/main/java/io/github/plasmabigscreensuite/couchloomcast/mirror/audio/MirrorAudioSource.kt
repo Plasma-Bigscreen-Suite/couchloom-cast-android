@@ -38,4 +38,10 @@ interface MirrorAudioSource {
 interface MirrorAudioSender : MirrorAudioSource {
     fun deviceModule(): AudioDeviceModule
     fun attach(factory: PeerConnectionFactory, peer: PeerConnection, streamId: String)
+
+    /**
+     * True: nobody hears the sound for now, so nothing is captured or sent until false. The session,
+     * its consent and its place in the offer stay; [setEnabled] is the person's switch and stays its own.
+     */
+    fun rest(on: Boolean)
 }

@@ -122,7 +122,11 @@ class PlaybackAudioSource(private val context: Context, private val outputDelay:
             if (Build.VERSION.SDK_INT < MirrorAudio.MIN_SDK || projection == null) throw UnsupportedOperationException("No playback capture is running")
             if (sampleRate != SAMPLE_RATE || channels != CHANNELS || encoding != ENCODING) throw UnsupportedOperationException("Not the format captured")
             // libwebrtc releases the record when it stops recording; if it starts again it gets a new one.
-            source.ready?.also { source.ready = null } ?: source.record(projection)
+            source.ready?.also { source.ready = null } ?: try {
+                source.record(projection)
+            } catch (e: SecurityException) {
+                throw UnsupportedOperationException(e.message)  // the only refusal the caller knows
+            }
         }
     }
 }
