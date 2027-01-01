@@ -269,8 +269,10 @@ class AppController(
 
     private fun setSnapshot(s: Snapshot) {
         _ui.update { u ->
-            val q = u.queue?.onServer(s.queue.items, s.revision) ?: QueueView(s.queue.items, s.revision)
-            u.copy(snapshot = s, queue = q)
+            // Revisions count within one session of the TV's receiver; when that starts again they begin anew.
+            val sameSession = u.snapshot?.sessionId == s.sessionId
+            val q = u.queue?.takeIf { sameSession }?.onServer(s.queue.items, s.revision) ?: QueueView(s.queue.items, s.revision)
+            u.copy(snapshot = s, queue = q, commands = if (sameSession) u.commands else u.commands.map(CommandReconciler::newConnection))
         }
     }
 

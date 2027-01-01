@@ -88,6 +88,18 @@ class ReceiverFlowTest {
         onMain { c.acquire("app") }
     }
 
+    @Test fun whatIsQueuedAfterTheReceiverStartedAgainShows() {
+        pair()
+        assertEquals(1, ui.queue!!.items.size)
+        tv.restart()
+        eventually("the connection to the new session") { ui.connection == Connection.Online && ui.snapshot?.sessionId == "s-restarted" }
+        assertEquals(1L, ui.queue!!.revision)
+        onMain { c.previewLink(tv.tvId, "https://youtu.be/dQw4w9WgXcQ") }
+        eventually("the preview") { ui.preview?.resolve != null }
+        onMain { c.send("queue") }
+        eventually("the queued item") { ui.queue?.items?.size == 2 }
+    }
+
     @Test fun pairCastReconnectConflictTransferMirrorAndRevoke() {
         pair()
         val paired = store.tvs.value.single()

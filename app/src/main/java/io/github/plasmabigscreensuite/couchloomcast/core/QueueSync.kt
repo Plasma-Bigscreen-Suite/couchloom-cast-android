@@ -36,7 +36,8 @@ data class QueueView(
     /**
      * A snapshot or queue event arrived. A revision newer than the move's base is the TV's answer
      * (the move applied, or another change overtook it): its order wins and the overlay ends. A
-     * pending move whose item vanished is moot.
+     * pending move whose item vanished is moot. Only for news of the session this view is from: another
+     * session's revisions can't be compared with it.
      */
     fun onServer(latest: List<QueueItem>, newRevision: Long): QueueView {
         if (newRevision < revision) return this
