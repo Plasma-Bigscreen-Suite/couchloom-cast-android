@@ -441,6 +441,20 @@ class CastApiTest {
         assertEquals("auth Bearer tok", requests.first { it.startsWith("auth") })
     }
 
+    @Test fun aStateWithAnUnreadableFieldArrivesAndTheLogNamesOnlyItsPart() = runBlocking {
+        val odd = snapshotText.replaceFirst("\"contributors\":1", "\"contributors\":\"secret\"")
+        assertFalse(odd == snapshotText)
+        socket { ws -> ws.send("""{"type":"snapshot"}"""); ws.send(odd) }
+        val got = withTimeout(10_000) { logging().events().take(2).toList() }[1] as StreamMessage.SnapshotMsg
+        assertTrue(got.snapshot.queue.items.isNotEmpty())
+        answer = { ok(odd) }
+        assertEquals(got.snapshot, logging().state())
+        answer = { ok("""{"revision":1}""") }
+        assertTrue(runCatching { logging().state() }.exceptionOrNull() is UnreadableAnswerException)
+        assertEquals(listOf("state: can’t be read", "state: part of queue can’t be read", "state: part of queue can’t be read", "state: can’t be read"),
+            log.filter { it.startsWith("state") })
+    }
+
     @Test fun theSocketCanBeClosedByThePhone() = runBlocking {
         socket { ws -> ws.send(snapshotText) }
         val first = withTimeout(10_000) { api(token = null).events().take(2).toList() }

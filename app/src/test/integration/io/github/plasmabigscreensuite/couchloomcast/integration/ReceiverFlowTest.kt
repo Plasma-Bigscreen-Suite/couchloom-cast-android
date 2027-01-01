@@ -30,6 +30,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -84,6 +86,27 @@ class ReceiverFlowTest {
         tv.approve()
         eventually("pairing to finish and the socket to open") { ui.connection == Connection.Online }
         onMain { c.acquire("app") }
+    }
+
+    private fun photos(duration: String) = Json.parseToJsonElement(
+        """{"album":{"id":"al-1","title":"Italian summer","count":9},"items":[],"index":3,"playing":true,"options":{"duration":$duration,"transition":"crossfade","loop":true,"fit":"fit","live":false}}""")
+
+    @Test fun photosShownForEightPointZeroSecondsKeepTheStateReadable() {
+        pair()
+        tv.showPhotos(photos("8.0"))
+        eventually("the photos") { ui.snapshot?.photos?.options?.duration == 8.0 }
+        // An app started while they play.
+        onMain { c.retryConnection() }
+        eventually("the state") { ui.connection == Connection.Online }
+        assertEquals(3, ui.snapshot!!.photos!!.index)
+        assertTrue(ui.snapshot!!.nowPlaying != null)
+        // Something this app can't read hides itself, not the rest, and not for longer than it lasts.
+        tv.showPhotos(photos("\"long\""))
+        onMain { c.retryConnection() }
+        eventually("the state without the options") { ui.connection == Connection.Online && "state: part of photos can’t be read" in notes }
+        assertEquals("Italian summer", ui.snapshot!!.photos!!.album!!.title)
+        tv.showPhotos(JsonNull)
+        eventually("the photos to go") { ui.snapshot?.photos == null }
     }
 
     @Test fun pairCastReconnectConflictTransferMirrorAndRevoke() {

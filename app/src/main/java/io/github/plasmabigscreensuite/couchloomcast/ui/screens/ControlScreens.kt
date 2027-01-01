@@ -537,7 +537,7 @@ fun PhotoControlsScreen(
         }
         Spacer(Modifier.height(18.dp))
         val o = photos.options
-        Text("Slideshow  ·  ${o.duration} seconds  ·  ${o.transition.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+        Text("Slideshow  ·  ${o.duration.toBigDecimal().stripTrailingZeros().toPlainString()} seconds  ·  ${o.transition.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
             color = Cc.Mint, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().heightIn(min = Cc.Target).clip(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button, onClickLabel = "Slideshow options", onClick = onOptions).padding(vertical = 14.dp))

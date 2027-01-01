@@ -63,7 +63,7 @@ class WireModelTest {
         assertEquals("queue", r.defaultAction)
         assertTrue(r.media!!.title.isNotEmpty())
         val photos = Fixtures.snapshot("photos.json").photos!!
-        assertEquals(8, photos.options.duration)
+        assertEquals(8.0, photos.options.duration, 0.0)
         assertEquals("Italian summer", photos.album!!.title)
         assertNotNullMirror()
         val owner = Fixtures.snapshot("household-owner.json")
@@ -118,7 +118,7 @@ class WireModelTest {
         roundTrip(CastRequest("r", "c", Sender(), Media("movie"), "pause", "2026-12-21T20:47:00Z", "ask"))
         roundTrip(ProblemInfo("unsupported", "No player", listOf("browser")))
         roundTrip(PlayerOption("browser", "Web browser", verified = false, default = false, note = "page"))
-        roundTrip(Photos(Album("a", "A", 2), listOf(PhotoItem("x", "video", 3.0, "/t", "Rome")), 1, true, PhotoOptions(5, "fade", false, "fill", true)))
+        roundTrip(Photos(Album("a", "A", 2), listOf(PhotoItem("x", "video", 3.0, "/t", "Rome")), 1, true, PhotoOptions(5.0, "fade", false, "fill", true)))
         roundTrip(Queue(listOf(QueueItem("i", media = Media("movie"), can = listOf("move"))), 2, "stopped", 9))
     }
 

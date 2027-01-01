@@ -178,10 +178,13 @@ class AppController(
             while (true) {
                 _ui.update { it.copy(connection = Connection.Connecting) }
                 var closedReason = "The TV didn’t answer."
+                var late: Job? = null
                 try {
                     a.events().collect { msg -> onStream(tv, a, msg); if (msg is StreamMessage.SnapshotMsg) backoff = 1_000L
+                        if (msg is StreamMessage.Opened) late = launch { giveUpWithoutState() }
                         if (msg is StreamMessage.Closed) closedReason = describe(msg) }
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { closedReason = e.message ?: closedReason }
+                late?.cancel()
                 socket = null
                 when (_ui.value.connection) {
                     Connection.IdentityChanged, Connection.Revoked -> return@launch
@@ -194,6 +197,15 @@ class AppController(
                 backoff = (backoff * 2).coerceAtMost(30_000)
             }
         }
+    }
+
+    /** An open connection whose state never came, or couldn't be read, is none: say so, then connect anew. */
+    private suspend fun giveUpWithoutState() {
+        delay(STATE_WAIT_MS)
+        if (_ui.value.connection != Connection.Connecting) return
+        _ui.update { it.copy(connection = Connection.Offline("The TV’s state couldn’t be read.")) }
+        delay(STATE_RETRY_MS)
+        retryConnection()
     }
 
     private fun describe(c: StreamMessage.Closed): String {
@@ -217,8 +229,13 @@ class AppController(
             is StreamMessage.Opened -> socket = msg.socket
             is StreamMessage.SnapshotMsg -> adoptSnapshot(tv, a, msg.snapshot)
             is StreamMessage.Event -> {
-                val s = _ui.value.snapshot ?: return
-                when (val f = SnapshotReducer.fold(s, msg.envelope)) {
+                val f = when {
+                    socket == null || _ui.value.connection != Connection.Connecting -> SnapshotReducer.fold(_ui.value.snapshot ?: return, msg.envelope)
+                    msg.envelope.event == "revoked" -> Folded.Revoked
+                    // The state this connection began with couldn't be read; the TV may have one by now that can.
+                    else -> Folded.NeedSnapshot
+                }
+                when (f) {
                     is Folded.Updated -> setSnapshot(f.snapshot)
                     is Folded.Command -> {
                         setSnapshot(f.snapshot)
@@ -1121,6 +1138,10 @@ class AppController(
     fun primaryFor(actions: List<String>) = ActionLabels.primary(actions, _ui.value.snapshot?.you?.permissions?.interrupt ?: "ask")
 
     companion object {
+        /** How long an open connection may take to bring the TV's state. */
+        const val STATE_WAIT_MS = 10_000L
+        /** And how long after that the next connection is tried. */
+        const val STATE_RETRY_MS = 5_000L
         /** How long a quick share waits for the TV to answer before handing over to the full app. */
         const val QUICK_CONNECT_MS = 6_000L
         /** How long a sent cast may be silent before the TV is asked about it. */

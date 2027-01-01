@@ -221,6 +221,43 @@ class AppControllerTest {
         assertEquals(Connection.Offline("The TV didn’t answer."), h.ui.connection)
     }
 
+    /** A connection that opens but whose first state the app couldn't read: the stream leaves it out. */
+    private fun FakeReceiverApi.withoutFirstState(vararg then: StreamMessage) {
+        onEvents = { flow { emit(StreamMessage.Opened(socket)); then.forEach { emit(it) }; kotlinx.coroutines.awaitCancellation() } }
+    }
+
+    @Test fun theNextEventFetchesAStateThatCouldNotBeRead() = runTest {
+        val h = h()
+        h.api.withoutFirstState(StreamMessage.Event(EventEnvelope("event", 99, "photos")))
+        h.online()
+        assertEquals(Connection.Online, h.ui.connection)
+        assertEquals(h.api.snapshot, h.ui.snapshot)
+        advanceTimeBy(60_000)
+        assertEquals("the connection is kept", 1, h.api.opens)
+    }
+
+    @Test fun aConnectionWithoutAStateIsTriedAgain() = runTest {
+        val h = h()
+        val works = h.api.onEvents
+        h.api.withoutFirstState()
+        h.online(); advanceTimeBy(9_999)
+        assertEquals(Connection.Connecting, h.ui.connection)
+        advanceTimeBy(2)
+        assertEquals(Connection.Offline("The TV’s state couldn’t be read."), h.ui.connection)
+        h.api.onEvents = works
+        advanceTimeBy(5_001); runCurrent()
+        assertEquals(Connection.Online, h.ui.connection)
+        advanceTimeBy(60_000)
+        assertEquals("and kept", 2, h.api.opens)
+    }
+
+    @Test fun beingRemovedCountsWithoutAState() = runTest {
+        val h = h()
+        h.api.withoutFirstState(StreamMessage.Event(EventEnvelope("event", 99, "revoked")))
+        h.online()
+        assertEquals(Connection.Revoked, h.ui.connection)
+    }
+
     @Test fun closedSocketExplainsWhy() = runTest {
         val h = h()
         h.online()

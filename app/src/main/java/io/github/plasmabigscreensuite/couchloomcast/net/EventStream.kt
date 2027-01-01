@@ -46,7 +46,7 @@ class EventStream(private val api: CastApi) {
                 if (text.length > 4_000_000) return
                 val obj = runCatching { WireJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 val msg = when (obj["type"]?.jsonPrimitive?.content) {
-                    "snapshot" -> runCatching { StreamMessage.SnapshotMsg(WireJson.decodeFromJsonElement<Snapshot>(obj)) }.getOrNull()
+                    "snapshot" -> runCatching { StreamMessage.SnapshotMsg(api.snapshot(obj)) }.getOrNull()
                     "event" -> runCatching { StreamMessage.Event(WireJson.decodeFromJsonElement<EventEnvelope>(obj)) }.getOrNull()
                     "mirror_signal" -> StreamMessage.MirrorSignal(obj)
                     else -> null

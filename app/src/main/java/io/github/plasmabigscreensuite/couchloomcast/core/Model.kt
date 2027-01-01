@@ -114,9 +114,9 @@ data class QueueItem(
 @Serializable
 data class Queue(
     val items: List<QueueItem> = emptyList(),
-    val contributors: Int = 0,
+    val contributors: WireInt = 0,
     val pausedReason: String? = null,
-    val revision: Long? = null,
+    val revision: WireLong? = null,
 )
 
 @Serializable
@@ -132,7 +132,7 @@ data class CastRequest(
 
 /** [id] and [title] are null for photos chosen one by one rather than as an album. */
 @Serializable
-data class Album(val id: String? = null, val title: String? = null, val count: Int = 0)
+data class Album(val id: String? = null, val title: String? = null, val count: WireInt = 0)
 
 @Serializable
 data class PhotoItem(
@@ -145,7 +145,8 @@ data class PhotoItem(
 
 @Serializable
 data class PhotoOptions(
-    val duration: Int = 8,
+    /** Seconds; the contract allows a fraction. */
+    val duration: Double = 8.0,
     val transition: String = "crossfade",
     val loop: Boolean = true,
     val fit: String = "fit",
@@ -156,7 +157,7 @@ data class PhotoOptions(
 data class Photos(
     val album: Album? = null,
     val items: List<PhotoItem> = emptyList(),
-    val index: Int = 0,
+    val index: WireInt = 0,
     val playing: Boolean = false,
     val options: PhotoOptions = PhotoOptions(),
 )
@@ -167,8 +168,8 @@ data class MirrorState(
     val sender: Sender? = null,
     val kind: String = "webrtc",
     val state: String = "connecting",
-    val width: Int? = null,
-    val height: Int? = null,
+    val width: WireInt? = null,
+    val height: WireInt? = null,
     /** `off`, `playing` or `unavailable`; absent on older receivers. */
     val audio: String? = null,
 )
@@ -177,8 +178,8 @@ data class MirrorState(
 data class TransferState(
     val transferId: String,
     val name: String = "",
-    val size: Long = 0,
-    val received: Long = 0,
+    val size: WireLong = 0,
+    val received: WireLong = 0,
     val state: String = "receiving",
 )
 
@@ -227,9 +228,9 @@ data class TextInputState(val focused: Boolean = false, val authorized: Boolean 
 @Serializable
 data class Snapshot(
     val type: String = "snapshot",
-    val protocol: Int = PROTOCOL_VERSION,
+    val protocol: WireInt = PROTOCOL_VERSION,
     val sessionId: String,
-    val revision: Long,
+    val revision: WireLong,
     val tv: TvInfo,
     val receiver: ReceiverInfo? = null,
     val nowPlaying: NowPlaying? = null,
@@ -246,7 +247,7 @@ data class Snapshot(
 @Serializable
 data class EventEnvelope(
     val type: String,
-    val revision: Long? = null,
+    val revision: WireLong? = null,
     val event: String? = null,
     val data: JsonElement? = null,
     val mirrorId: String? = null,
@@ -314,13 +315,13 @@ data class CommandResult(
     val status: String,
     val itemId: String? = null,
     val requestId: String? = null,
-    val revision: Long? = null,
+    val revision: WireLong? = null,
     val detail: Detail? = null,
 )
 
 @Serializable
 data class InfoResponse(
-    val protocol: Int,
+    val protocol: WireInt,
     val tvId: String,
     val name: String,
     val version: String? = null,
@@ -347,10 +348,10 @@ data class MirrorCapabilities(val audio: Boolean = false, val videoCodecs: List<
 data class AndroidApk(
     val version: String,
     val sha256: String,
-    val size: Long,
+    val size: WireLong,
     val url: String,
     val signerSha256: String? = null,
-    val minAndroid: Int? = null,
+    val minAndroid: WireInt? = null,
     val `package`: String? = null,
 )
 
@@ -379,7 +380,7 @@ data class ErrorBody(val code: String, val message: String = "")
 data class ErrorEnvelope(val ok: Boolean = false, val error: ErrorBody)
 
 @Serializable
-data class TransferCreated(val transferId: String, val chunk: Long)
+data class TransferCreated(val transferId: String, val chunk: WireLong)
 
 @Serializable
 data class MirrorCreated(
@@ -402,28 +403,28 @@ data class MirrorTvStats(
 data class MirrorTvVideo(
     val codec: String? = null,
     val decoder: String? = null,
-    val width: Int? = null,
-    val height: Int? = null,
+    val width: WireInt? = null,
+    val height: WireInt? = null,
     val receivedFps: Double? = null,
     val decodedFps: Double? = null,
     val presentedFps: Double? = null,
     val bitrate: Double? = null,
-    val packetsLost: Long? = null,
+    val packetsLost: WireLong? = null,
     val jitter: Double? = null,
-    val dropped: Long? = null,
-    val pending: Long? = null,
+    val dropped: WireLong? = null,
+    val pending: WireLong? = null,
     val longestStall: Double? = null,
     val renderer: MirrorTvRenderer? = null,
 )
 
 @Serializable
-data class MirrorTvRenderer(val backpressure: Boolean? = null, val restarts: Int? = null)
+data class MirrorTvRenderer(val backpressure: Boolean? = null, val restarts: WireInt? = null)
 
 @Serializable
 data class MirrorTvAudio(val state: String? = null, val codec: String? = null, val drift: Double? = null)
 
 @Serializable
-data class ImmichAlbumSummary(val id: String, val title: String, val count: Int = 0, val thumb: String? = null)
+data class ImmichAlbumSummary(val id: String, val title: String, val count: WireInt = 0, val thumb: String? = null)
 
 @Serializable
 data class ImmichAlbumDetail(val album: Album, val items: List<PhotoItem> = emptyList())
@@ -434,7 +435,7 @@ data class HistoryResponse(val enabled: Boolean = false, val items: List<History
 
 /** `409 stale_revision`: the latest queue this caller may see, at the top level next to `error`. */
 @Serializable
-data class StaleRevision(val error: ErrorBody, val queue: Queue, val revision: Long)
+data class StaleRevision(val error: ErrorBody, val queue: Queue, val revision: WireLong)
 
 /** Statuses are distinct results and are never merged (CONTRACT §5). */
 object Status {
