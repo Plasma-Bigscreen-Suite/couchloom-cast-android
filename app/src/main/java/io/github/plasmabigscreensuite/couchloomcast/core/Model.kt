@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.core
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
@@ -117,6 +118,8 @@ data class Queue(
     val contributors: WireInt = 0,
     val pausedReason: String? = null,
     val revision: WireLong? = null,
+    /** Set by this app, never sent: the TV has a queue, but this app couldn't read it. */
+    @Transient val unread: Boolean = false,
 )
 
 @Serializable

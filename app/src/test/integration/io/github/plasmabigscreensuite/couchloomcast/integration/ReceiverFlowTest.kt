@@ -32,6 +32,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -86,6 +87,21 @@ class ReceiverFlowTest {
         tv.approve()
         eventually("pairing to finish and the socket to open") { ui.connection == Connection.Online }
         onMain { c.acquire("app") }
+    }
+
+    @Test fun aQueueEntryTheAppCannotReadHidesOnlyItselfAndStopsReordering() {
+        pair()
+        val one = tv.queueItems.first().jsonObject
+        fun entry(id: String) = JsonObject(one + ("item_id" to JsonPrimitive(id)))
+        tv.showQueue(JsonArray(listOf(entry("a"), JsonObject(entry("b") + ("media" to JsonPrimitive(7))), entry("c"))))
+        eventually("the readable entries") { ui.queue?.items?.map { it.itemId } == listOf("a", "c") }
+        onMain { c.moveDown("a") }
+        // All of it readable again: reordering is back, against the revision it came with.
+        tv.showQueue(JsonArray(listOf(entry("a"), entry("b"), entry("c"))))
+        eventually("the whole queue") { ui.queue?.items?.size == 3 }
+        assertTrue("no move was sent before", "POST /api/v1/queue/move" !in tv.log)
+        onMain { c.moveDown("a") }
+        eventually("the TV's new order") { ui.queue?.isPending == false && ui.queue?.items?.map { it.itemId } == listOf("b", "a", "c") }
     }
 
     private fun photos(duration: String) = Json.parseToJsonElement(

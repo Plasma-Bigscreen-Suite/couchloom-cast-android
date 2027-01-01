@@ -48,6 +48,12 @@ data class QueueView(
 }
 
 object QueueOps {
+    /**
+     * [items] when the TV's queue isn't fully known: shown, but not to be edited. A move names its place by
+     * the items around it, and the TV would take it, with a revision that is right, past items nobody here sees.
+     */
+    fun locked(items: List<QueueItem>): List<QueueItem> = items.map { it.copy(can = emptyList()) }
+
     /** Moves [itemId] to just before [before] (null = end). */
     fun move(items: List<QueueItem>, itemId: String, before: String?): List<QueueItem> {
         val item = items.firstOrNull { it.itemId == itemId } ?: return items

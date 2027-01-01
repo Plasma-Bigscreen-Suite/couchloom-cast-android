@@ -152,6 +152,10 @@ class FakeReceiver : AutoCloseable {
         emit("mirror", block)
     }
 
+    /** The TV's queue, as [items] are written. */
+    @Synchronized fun showQueue(items: JsonArray) = setQueue(items, announce = true)
+    val queueItems: JsonArray @Synchronized get() = snapshot["queue"]!!.jsonObject["items"]!!.jsonArray
+
     /** Photos on the TV, or none. */
     @Synchronized fun showPhotos(block: JsonElement) {
         snapshot = JsonObject(snapshot + ("photos" to block))

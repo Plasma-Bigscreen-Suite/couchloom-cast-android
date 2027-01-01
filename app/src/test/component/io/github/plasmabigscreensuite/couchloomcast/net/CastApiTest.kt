@@ -9,6 +9,7 @@ import java.net.ServerSocket
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.PairStartBody
+import io.github.plasmabigscreensuite.couchloomcast.core.HistoryResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import kotlinx.coroutines.CoroutineStart
@@ -453,6 +454,18 @@ class CastApiTest {
         assertTrue(runCatching { logging().state() }.exceptionOrNull() is UnreadableAnswerException)
         assertEquals(listOf("state: can’t be read", "state: part of queue can’t be read", "state: part of queue can’t be read", "state: can’t be read"),
             log.filter { it.startsWith("state") })
+    }
+
+    @Test fun anUnreadableHistoryRowIsSkipped() = runBlocking {
+        answer = { ok("""{"enabled":true,"items":[{"history_id":"h-1","at":"x"},{"title":"secret"},{"history_id":"h-3","at":"x"}]}""") }
+        val h = logging().history()
+        assertTrue(h.enabled)
+        assertEquals(listOf("h-1", "h-3"), h.items.map { it.historyId })
+        assertEquals(listOf("history: an entry can’t be read"), log.toList())
+        answer = { ok("""{"enabled":true,"items":[]}""") }
+        assertEquals(HistoryResponse(true), api().history())
+        answer = { ok("7") }
+        assertTrue(runCatching { api().history() }.exceptionOrNull() is UnreadableAnswerException)
     }
 
     @Test fun theSocketCanBeClosedByThePhone() = runBlocking {

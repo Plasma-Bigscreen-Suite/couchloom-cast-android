@@ -17,6 +17,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.Queue
 import io.github.plasmabigscreensuite.couchloomcast.core.QueueItem
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
+import io.github.plasmabigscreensuite.couchloomcast.core.SnapshotReader
 import io.github.plasmabigscreensuite.couchloomcast.core.StaleRevision
 import io.github.plasmabigscreensuite.couchloomcast.core.ErrorBody
 import io.github.plasmabigscreensuite.couchloomcast.core.Status
@@ -45,6 +46,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -644,6 +646,67 @@ class AppControllerTest {
         h2.c.moveDown("a"); runCurrent()
         assertEquals(listOf("a", "b"), h2.ui.queue!!.items.map { it.itemId })
         assertFalse(h2.ui.queue!!.isPending)
+    }
+
+    /** The TV's state as the app reads it, when its queue is [queue]. */
+    private fun FakeReceiverApi.sendsQueue(queue: String, revision: Long) {
+        val sent = WireJson.encodeToJsonElement(Snapshot.serializer(), snapshot).jsonObject
+        snapshot = SnapshotReader.read(JsonObject(sent + ("queue" to WireJson.parseToJsonElement(queue)) + ("revision" to JsonPrimitive(revision))))
+    }
+
+    @Test fun anUnreadableQueueKeepsTheLastKnownOneWithoutEdits() = runTest {
+        val api = FakeReceiverApi(); queued(api, "a", "b")
+        val h = h(api)
+        h.online()
+        val people = h.ui.snapshot!!.queue.contributors
+        val s = h.ui.snapshot!!
+        api.sendsQueue("7", s.revision + 1)
+        h.api.emit(ev(s, "queue", JsonPrimitive(7))); runCurrent()
+        assertEquals(listOf("a", "b"), h.ui.queue!!.items.map { it.itemId })
+        assertTrue(h.ui.queue!!.items.all { it.can.isEmpty() })
+        assertEquals(people, h.ui.snapshot!!.queue.contributors)
+        h.c.moveDown("a"); h.c.moveQueueItem("b", "a"); runCurrent()
+        assertFalse("no move against a queue that could not be read", h.api.called("queueMove"))
+        // Other news doesn't bring the edits back; a queue that can be read does.
+        h.api.emit(ev(h.ui.snapshot!!, "text_input", buildJsonObject { put("focused", false) })); runCurrent()
+        assertTrue(h.ui.queue!!.items.all { it.can.isEmpty() })
+        h.api.emit(ev(h.ui.snapshot!!, "queue", WireJson.encodeToJsonElement(Queue.serializer(), Queue(listOf(item("b"), item("a")))))); runCurrent()
+        assertEquals(listOf("b", "a"), h.ui.queue!!.items.map { it.itemId })
+        h.c.moveDown("b"); runCurrent()
+        assertTrue(h.api.called("queueMove"))
+    }
+
+    @Test fun aMoveUnderWayEndsWithAQueueThatCannotBeRead() = runTest {
+        val api = FakeReceiverApi(); queued(api, "a", "b")
+        val h = h(api)
+        h.online()
+        h.c.moveDown("a"); runCurrent()
+        assertTrue(h.ui.queue!!.isPending)
+        val s = h.ui.snapshot!!
+        api.sendsQueue("""{"items":[7]}""", s.revision + 1)
+        h.api.emit(ev(s, "queue", JsonPrimitive(7))); runCurrent()
+        assertFalse(h.ui.queue!!.isPending)
+        assertEquals(listOf("a", "b"), h.ui.queue!!.items.map { it.itemId })
+    }
+
+    @Test fun aRefusedMoveKeepsTheKnownQueueWhenTheNewOneCannotBeRead() = runTest {
+        val api = FakeReceiverApi(); queued(api, "a", "b")
+        val h = h(api)
+        h.online()
+        api.sendsQueue("7", 50)
+        api.fail["queueMove"] = { apiError("stale_revision", 409) }
+        h.c.moveDown("a"); runCurrent()
+        assertEquals(listOf("a", "b"), h.ui.queue!!.items.map { it.itemId })
+        assertTrue(h.ui.queue!!.items.all { it.can.isEmpty() })
+        assertEquals(50L, h.ui.queue!!.revision)
+    }
+
+    @Test fun withoutAKnownQueueThereIsNothingToKeep() = runTest {
+        val h = h()
+        h.api.sendsQueue("7", 50)
+        h.online()
+        assertEquals(Connection.Online, h.ui.connection)
+        assertTrue(h.ui.queue!!.items.isEmpty())
     }
 
     @Test fun otherMoveErrorsExplainAndRestore() = runTest {
