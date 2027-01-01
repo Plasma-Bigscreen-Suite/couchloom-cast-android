@@ -111,8 +111,14 @@ class ContractAdditionsTest {
 
     @Test fun infoNamesWhatTheTvCanDo() {
         fun mirror(info: JsonElement) = WireJson.decodeFromJsonElement(InfoResponse.serializer(), info).capabilities.mirror
-        assertEquals(MirrorCapabilities(audio = true, videoCodecs = listOf("VP8", "H264"), stats = true, soundAhead = true), mirror(value("info.json")))
+        assertEquals(MirrorCapabilities(audio = true, videoCodecs = listOf("VP8", "H264"), stats = true, soundAhead = true, background = true), mirror(value("info.json")))
         assertNull("receivers up to 0.7 name none", mirror(Fixtures.olderInfo()))
+    }
+
+    @Test fun aMirrorSaysWhetherItWaits() {
+        fun waits(name: String) = WireJson.decodeFromJsonElement(Snapshot.serializer(), value(name)).mirror?.background
+        assertEquals(true, waits("snapshot-device-background.json"))
+        assertNull("a TV that cannot wait says nothing", waits("snapshot-device.json"))
     }
 
     @Test fun aClosedAppThatCanBeStartedIsNoProblem() {

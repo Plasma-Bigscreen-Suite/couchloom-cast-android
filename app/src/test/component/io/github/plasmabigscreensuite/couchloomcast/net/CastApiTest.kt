@@ -95,6 +95,8 @@ class CastApiTest {
         val ahead = documented("mirror-start-sound-ahead.json").jsonObject
         api().mirrorStart(ahead["command_id"]!!.jsonPrimitive.content, MirrorOptions(ahead["profile"]!!.jsonPrimitive.content, audio = true, soundAhead = 0.054))
         assertEquals(ahead, sent())
+        api().mirrorStart("0123456789abcdef", MirrorOptions("balanced", audio = true, soundAhead = 0.054, background = true))
+        assertEquals(documented("mirror-start-background.json"), sent())
     }
 
     /** The app calls from the main thread, where Android allows no waiting on the network. */

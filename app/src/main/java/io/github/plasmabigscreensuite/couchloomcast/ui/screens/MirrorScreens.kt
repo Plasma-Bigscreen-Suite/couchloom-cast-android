@@ -56,12 +56,12 @@ fun MirrorQualityRow(profile: MirrorProfile, inUse: String?, onQuality: () -> Un
 
 /** Connection details while mirroring, off until asked for: measured values, or "Not available". */
 @Composable
-fun MirrorDetailsPanel(open: Boolean, sections: List<MirrorDetails.Section>, onOpen: (Boolean) -> Unit) {
+fun MirrorDetailsPanel(open: Boolean, sections: List<MirrorDetails.Section>, waiting: Boolean = false, onOpen: (Boolean) -> Unit) {
     Panel {
         ToggleRow("Connection details", "Measure the video while you mirror", Icons.Outlined.QueryStats, open, onOpen)
         if (open && sections.isEmpty()) {
             PanelDivider()
-            PanelRow("Measuring…")
+            PanelRow(if (waiting) "Nothing to measure while mirroring waits" else "Measuring…")
         }
     }
     if (open) sections.forEach { s ->

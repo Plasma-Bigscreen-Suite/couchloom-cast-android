@@ -1121,6 +1121,20 @@ class AppControllerTest {
         assertEquals("a phone that does not know", "mirrorStart balanced true", start(takesIt, ahead = null))
     }
 
+    @Test fun onlyATvThatCanWaitIsToldThatThePhoneShowsIt() = runTest {
+        val h = h()
+        h.online()
+        val info = h.api.onInfo()
+        suspend fun start(tv: MirrorCapabilities?): String {
+            h.api.onInfo = { info.copy(capabilities = TvCapabilities(tv)) }
+            h.c.mirrorCreate(noHardware)
+            return h.api.calls.last { it.startsWith("mirrorStart") }
+        }
+        assertEquals("mirrorStart", start(null))
+        assertEquals("mirrorStart auto false", start(MirrorCapabilities(audio = true, stats = true, soundAhead = true)))
+        assertEquals("mirrorStart auto false background", start(MirrorCapabilities(background = true)))
+    }
+
     @Test fun theTvsMirrorNumbersAreNeverStale() = runTest {
         val h = h()
         h.c.mirrorTvStats(); runCurrent()  // no TV

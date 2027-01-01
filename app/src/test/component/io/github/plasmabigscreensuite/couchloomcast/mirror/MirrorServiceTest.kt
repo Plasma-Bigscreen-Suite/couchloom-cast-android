@@ -308,6 +308,147 @@ class MirrorServiceTest : MirrorServiceBase() {
         assertTrue(shadowOf(c.get()).isStoppedBySelf)
     }
 
+    // ---- a mirror that waits while the TV shows something else ---------------------------------------------
+
+    /** The TV's word on whether mirror [id] waits. */
+    private fun waits(on: Boolean?, id: String = "m-1") {
+        app.api.snapshot = app.api.snapshot.copy(revision = app.api.snapshot.revision + 1, mirror = MirrorState(id, state = "live", audio = "off", background = on))
+        app.api.emit(StreamMessage.SnapshotMsg(app.api.snapshot)); idle()
+    }
+
+    private fun shown() = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(42)
+    private fun title(n: Notification) = n.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+    private val rests get() = app.transport.calls.filter { it.startsWith("rest") }
+    private val lock get() = ShadowLog.getLogsForTag("CouchloomMirror").last { it.msg.startsWith("Wi-Fi lock held") }.msg.substringAfter(": ")
+
+    @Test fun aMirrorTheTvDoesNotShowRestsAndSaysSo() {
+        app.pair()
+        val c = shownLive()
+        waits(false)
+        assertEquals("shown from the start: nothing to do", emptyList<String>(), rests)
+        waits(true)
+        assertEquals(listOf("rest true"), rests)
+        assertEquals(MirrorUi.Phase.LIVE, ui.mirror.phase)
+        assertTrue(ui.mirror.waiting)
+        assertEquals("Mirroring is waiting", title(shown()))
+        assertEquals("The TV is showing something else", text(shown()))
+        assertEquals("Stop mirroring", shown().actions.single().title.toString())
+        assertEquals("nothing streams", "none", lock)
+        // For as long as it takes, without a look at the link.
+        var looks = 0
+        app.transport.stats = { looks++; emptyList() }
+        app.controller.showMirrorDetails(true)
+        waits(true); waitFor(3600)
+        assertEquals(listOf("rest true"), rests)
+        assertEquals(0, looks)
+        assertFalse(app.api.called("mirrorStats"))
+        assertTrue(ui.mirror.details.isEmpty())
+
+        waits(false)
+        assertEquals(listOf("rest true", "rest false"), rests)
+        assertFalse(ui.mirror.waiting)
+        assertEquals("Mirroring to your TV", title(shown()))
+        assertEquals("Your screen is visible on the TV", text(shown()))
+        assertTrue(lock, lock != "none")
+        waitFor(2)
+        assertEquals(2, looks)
+        assertEquals("one consent, one capture", 1, app.transport.created)
+        assertFalse(shadowOf(c.get()).isStoppedBySelf)
+    }
+
+    @Test fun aReportFromBeforeTheWaitIsDropped() {
+        app.pair()
+        shownLive()
+        app.controller.showMirrorDetails(true)
+        app.transport.stats = { waits(true); listOf(MirrorStat("outbound-rtp", "v", mapOf("framesEncoded" to 30L))) }
+        waitFor(1)
+        assertEquals(listOf("rest true"), rests)
+        assertTrue("${ui.mirror.details}", ui.mirror.details.isEmpty())
+    }
+
+    @Test fun aMirrorThatWaitsBeforeThePhoneSeesTheLinkUpRestsOnceItDoes() {
+        app.pair()
+        launch()
+        waits(true)
+        assertEquals(emptyList<String>(), rests)
+        app.transport.listener.connectionState("CONNECTED"); idle()
+        assertEquals(listOf("rest true"), rests)
+        assertTrue(ui.mirror.waiting)
+        assertEquals("Mirroring is waiting", title(shown()))
+    }
+
+    @Test fun aTvThatNeverSaysItWaitsChangesNothing() {
+        app.pair()
+        shownLive()
+        waits(null)
+        waits(true, id = "m-other")
+        assertEquals(emptyList<String>(), rests)
+        assertFalse(ui.mirror.waiting)
+    }
+
+    @Test fun aWaitingMirrorStopsFromThePhone() {
+        app.pair()
+        val c = shownLive()
+        waits(true)
+        c.withIntent(Intent(app, MirrorService::class.java).setAction(MirrorService.ACTION_STOP)).startCommand(0, 2); idle()
+        assertEquals("stop", app.transport.calls.last())
+        assertTrue(app.api.called("mirrorStop m-1"))
+        assertEquals(MirrorUi.Phase.STOPPED, ui.mirror.phase)
+        assertFalse(ui.mirror.waiting)
+        waits(false)
+        assertEquals("nothing comes back after the end", listOf("rest true"), rests)
+    }
+
+    @Test fun aWaitingMirrorTheTvEndsIsOver() {
+        app.pair()
+        shownLive()
+        waits(true)
+        state(null)
+        endedWith(MirrorLink.TV_CLOSED)
+    }
+
+    @Test fun aWaitingMirrorWhoseLinkFailsIsOver() {
+        app.pair()
+        shownLive()
+        waits(true)
+        app.transport.listener.iceState("FAILED"); idle()
+        app.transport.listener.iceState("CONNECTED"); idle()
+        assertEquals("back, but still waiting", "none", lock)
+        app.transport.listener.connectionState("FAILED"); idle()
+        waitFor(7)
+        assertEquals(MirrorUi.Phase.FAILED, ui.mirror.phase)
+        assertEquals(MirrorLink.LINK_LOST, ui.mirror.message)
+        assertFalse(ui.mirror.waiting)
+    }
+
+    @Test fun aWaitingMirrorOutlivesTheLostControlConnectionAndHearsWhatItMissed() {
+        app.pair()
+        shownLive()
+        waits(true)
+        app.api.snapshot = app.api.snapshot.copy(mirror = MirrorState("m-1", state = "live", background = false))
+        app.api.drop(); idle()
+        assertTrue(ui.connection is Connection.Offline)
+        assertTrue("the last the TV said", ui.mirror.waiting)
+        waitFor(2)
+        assertEquals(Connection.Online, ui.connection)
+        assertEquals(listOf("rest true", "rest false"), rests)
+        assertFalse(ui.mirror.waiting)
+    }
+
+    @Test fun aPhoneTurnedWhileItsMirrorWaitsComesBackInItsNewShape() {
+        RuntimeEnvironment.setQualifiers("w390dp-h844dp-port")
+        app.pair()
+        val c = shownLive()
+        waits(true)
+        RuntimeEnvironment.setQualifiers("w844dp-h390dp-land")
+        c.get().onConfigurationChanged(Configuration(app.resources.configuration)); idle()
+        waits(false)
+        val (resized, back) = app.transport.calls.takeLast(2)
+        val (w, h) = resized.removePrefix("resize ").split('x').map { it.toInt() }
+        assertTrue(resized, w > h)
+        assertEquals("rest false", back)
+    }
+
     @Test fun anotherTvsStateSaysNothingAboutThisMirror() {
         app.pair()
         shownLive()

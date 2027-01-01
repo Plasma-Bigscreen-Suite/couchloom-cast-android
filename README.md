@@ -59,6 +59,8 @@ A portrait screen uses the same limits turned. If the phone has no hardware enco
 
 The phone and the TV talk to each other directly, with no STUN or TURN server. On separate networks (VLANs), the router must allow UDP between them as well as the TV's TCP port 8771. A VPN on the phone can block it too.
 
+When the TV shows something else, a TV whose receiver supports it lets the mirror wait instead of ending it. The app then says so, in the app and in its notification, and captures and sends neither picture nor sound; only the connection and Android's consent stay. The mirror comes back by itself, without a new prompt, when Couchloom Cast is open on the TV again. **Stop mirroring** ends it at any time.
+
 While a mirror is live the app holds Android's low-latency Wi-Fi lock (before Android 10 the high-performance one, on Android 10 to 13 both). Android 14 and later apply it only while the screen is on and Couchloom Cast itself is in front, so it doesn't help while you mirror another app; Android's own Wi-Fi scans can then still cause short pauses.
 
 ## Updates

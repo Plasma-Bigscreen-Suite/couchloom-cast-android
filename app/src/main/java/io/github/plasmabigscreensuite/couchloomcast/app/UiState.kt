@@ -122,6 +122,8 @@ data class MirrorUi(
     val phase: Phase = Phase.IDLE,
     val message: String? = null,
     val mirrorId: String? = null,
+    /** Live, but the TV shows something else: nobody sees the screen, and nothing is captured. */
+    val waiting: Boolean = false,
     /** What the running session's quality came to on this phone and TV. */
     val quality: String? = null,
     /** Someone is looking at the connection details: only then are they gathered. */

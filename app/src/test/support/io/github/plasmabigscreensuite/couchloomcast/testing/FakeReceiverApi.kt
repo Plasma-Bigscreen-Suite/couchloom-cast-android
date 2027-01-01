@@ -132,7 +132,7 @@ class FakeReceiverApi(var snapshot: Snapshot = deviceSnapshot()) : ReceiverApi {
     override suspend fun transferPut(id: String, offset: Long, bytes: ByteArray, len: Int) = rec("transferPut", id, offset, len)
     override suspend fun transferDelete(id: String) = rec("transferDelete", id)
     override suspend fun mirrorStart(commandId: String, options: MirrorOptions?): MirrorCreated {
-        rec("mirrorStart", *listOfNotNull<Any>(options?.profile, options?.audio, options?.soundAhead).toTypedArray()); return onMirrorStart()
+        rec("mirrorStart", *listOfNotNull<Any>(options?.profile, options?.audio, options?.soundAhead, "background".takeIf { options?.background == true }).toTypedArray()); return onMirrorStart()
     }
     override suspend fun mirrorStats(id: String): MirrorTvStats { rec("mirrorStats", id); return onMirrorStats() }
     override suspend fun mirrorStop(id: String) = rec("mirrorStop", id)
