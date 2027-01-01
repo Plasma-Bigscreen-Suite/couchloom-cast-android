@@ -118,6 +118,39 @@ class ShareActivityTest {
         assertEquals(1, commands.size)
     }
 
+    // ---- one sheet at a time ---------------------------------------------------------------------------
+
+    /** Home leaves the sheet where it is; a later share opens another one. Both show the same share, so the first has to go. */
+    @Test fun aSecondShareReplacesTheSheetLeftOpen() {
+        app.pair(connect = false)
+        val first = launch()
+        val left = ac
+        ac.pause().stop()
+        assertFalse("Home keeps it", first.isFinishing)
+        launch(share("https://youtu.be/dQw4w9WgXcQ"))
+        assertTrue("nothing is left under the new sheet", first.isFinishing)
+        assertFalse(activity.isFinishing)
+        rule.onNodeWithText("Playing in Stremio TV.").assertExists()
+        // The first one going away takes nothing from the second.
+        left.destroy(); rule.waitForIdle()
+        assertTrue(ui.quick != null)
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertTrue(activity.isFinishing)
+        assertNull(ui.quick)
+    }
+
+    /** Until Android has taken it down, the replaced sheet still hears of the new share. */
+    @Test fun aReplacedSheetNoLongerActsOnTheShare() {
+        app.pair(connect = false)
+        val first = launch()
+        ac.pause().stop()
+        resolveWith("resolve.json"); app.controller.setQuickShareOn(false)
+        launch()
+        assertTrue(activity.isFinishing)
+        assertEquals(MainActivity.ACTION_OPEN_SHARE, started()!!.action)
+        assertNull("the app opens once", shadowOf(first).nextStartedActivity)
+    }
+
     @Test fun undoCancelsWhatTheTvIsStillAsking() {
         app.api.onCommand = { CommandResult(it.commandId, Status.AWAITING) }
         app.pair(connect = false)

@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import java.lang.ref.WeakReference
 
 /**
  * The share target for everything ("Cast to TV" and each TV's direct-share target). It draws only a sheet
@@ -46,6 +47,10 @@ open class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0), navigationBarStyle = SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
+        // Every sheet shows the one share the controller has. An earlier one, left open with Home, would stay
+        // as an empty window over the sharing app and take the taps meant for it.
+        shown.get()?.takeIf { it !== this }?.replaced()
+        shown = WeakReference(this)
         if (savedInstanceState == null) take(intent)
         // Brought back after Android ended the app: what was sent is sent, and the share is not taken twice.
         else if (controller.ui.value.quick == null) return finish()
@@ -96,7 +101,14 @@ open class ShareActivity : ComponentActivity() {
         }
     }
 
+    /** Leaves to a newer sheet: the share is that one's now, so it is not cleared. */
+    private fun replaced() {
+        handler.removeCallbacks(autoClose)
+        finish()
+    }
+
     private fun onStep(phase: QuickShareUi.Phase?, stage: CastStage?) {
+        if (isFinishing) return
         handler.removeCallbacks(autoClose)
         when {
             phase == QuickShareUi.Phase.REVIEW ->
@@ -138,6 +150,8 @@ open class ShareActivity : ComponentActivity() {
     }
 
     companion object {
+        private var shown = WeakReference<ShareActivity>(null)
+
         /** How long the confirmation stays before the sheet leaves by itself. */
         const val AUTO_CLOSE_MS = 8_000L
     }
