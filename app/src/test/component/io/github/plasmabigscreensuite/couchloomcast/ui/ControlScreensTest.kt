@@ -313,6 +313,11 @@ class ControlScreensTest {
 
     // ---- photos -------------------------------------------------------------------------------------------
 
+    @Test fun aSlideMayLastAFractionOfASecond() {
+        rule.show { PhotoControlsScreen("Living Room TV", photos.copy(options = photos.options.copy(duration = 2.5)), showLocation = true, onControl = { _, _ -> }, onOptions = {}, onClose = {}) }
+        rule.onNodeWithText("Slideshow  ·  2.5 seconds  ·  Crossfade").assertExists()
+    }
+
     @Test fun photoControlsDescribeNavigateAndPlay() {
         val taps = mutableListOf<String>()
         val ctl: (String, Int?) -> Unit = { a, i -> calls += listOfNotNull(a, i?.toString()).joinToString(" ") }

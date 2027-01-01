@@ -152,6 +152,12 @@ class FakeReceiver : AutoCloseable {
         emit("mirror", block)
     }
 
+    /** Photos on the TV, or none. */
+    @Synchronized fun showPhotos(block: JsonElement) {
+        snapshot = JsonObject(snapshot + ("photos" to block))
+        emit("photos", block)
+    }
+
     /** The commands the TV took, by id. */
     val commandIds: List<String> @Synchronized get() = commands.keys.toList()
 

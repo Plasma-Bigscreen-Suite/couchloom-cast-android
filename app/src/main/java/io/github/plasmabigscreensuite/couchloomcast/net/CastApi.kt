@@ -15,6 +15,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PairStartResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.StaleRevision
 import io.github.plasmabigscreensuite.couchloomcast.core.ResolveResponse
 import io.github.plasmabigscreensuite.couchloomcast.core.Snapshot
+import io.github.plasmabigscreensuite.couchloomcast.core.SnapshotReader
 import io.github.plasmabigscreensuite.couchloomcast.core.TransferCreated
 import io.github.plasmabigscreensuite.couchloomcast.core.WireJson
 import kotlinx.coroutines.CancellationException
@@ -169,7 +170,12 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}, private 
 
     // Session and state
     override suspend fun setPrivate(private: Boolean) { put("/api/v1/session/private", json(buildJsonObject { put("private", private) })) }
-    override suspend fun state(): Snapshot = get("/api/v1/state", repeatable = true).to()
+    override suspend fun state(): Snapshot = snapshot(get("/api/v1/state", repeatable = true))
+    /** The state in [el] without what can't be read; the log says what that was, never what it held. */
+    internal fun snapshot(el: JsonElement): Snapshot =
+        try { SnapshotReader.read(el) { log("state: part of $it can’t be read") } } catch (e: SerializationException) {
+            log("state: can’t be read"); throw UnreadableAnswerException(e)
+        }
     override fun events(): Flow<StreamMessage> = EventStream(this).open()
 
     // Media and commands
