@@ -221,7 +221,10 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}, private 
     // Mirror
     override suspend fun mirrorStart(commandId: String, options: MirrorOptions?): MirrorCreated = post("/api/v1/mirror", json(buildJsonObject {
         put("command_id", commandId)
-        if (options != null) { put("profile", options.profile); put("audio", options.audio); options.soundAhead?.let { put("sound_ahead", it) } }
+        if (options != null) {
+            put("profile", options.profile); put("audio", options.audio); options.soundAhead?.let { put("sound_ahead", it) }
+            if (options.background) put("background", true)
+        }
     }), repeatable = true).to()
     override suspend fun mirrorStats(id: String): MirrorTvStats = get("/api/v1/mirror/${seg(id)}/stats").to()
     override suspend fun mirrorStop(id: String) { delete("/api/v1/mirror/${seg(id)}") }

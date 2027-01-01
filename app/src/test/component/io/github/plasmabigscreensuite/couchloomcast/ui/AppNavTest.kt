@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
+import io.github.plasmabigscreensuite.couchloomcast.app.MirrorUi
 import io.github.plasmabigscreensuite.couchloomcast.app.Connection
 import io.github.plasmabigscreensuite.couchloomcast.core.Fixtures
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryResponse
@@ -311,6 +312,19 @@ class AppNavTest {
         opens("Phone setup & shortcuts", Routes.HELP)
         rule.onNodeWithText("Home").performClick()
         assertEquals(Dest.Home.route, h.route)
+    }
+
+    @Test fun theMirrorScreenFollowsAMirrorThatWaits() {
+        h.launch(host)
+        h.go(Routes.MIRROR)
+        rule.runOnUiThread { h.c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = "m-1") }
+        rule.onNodeWithText("Mirroring to Living Room TV").assertIsDisplayed()
+        rule.runOnUiThread { h.c.mirrorWaiting(true) }
+        rule.onNodeWithText("Waiting for Living Room TV").assertIsDisplayed()
+        rule.onNodeWithText("Stop mirroring").performClick()
+        assertTrue("stopMirror" in host.calls)
+        rule.runOnUiThread { h.c.mirrorWaiting(false) }
+        rule.onNodeWithText("Mirroring to Living Room TV").assertIsDisplayed()
     }
 
     @Test fun moreWithOneTv() {

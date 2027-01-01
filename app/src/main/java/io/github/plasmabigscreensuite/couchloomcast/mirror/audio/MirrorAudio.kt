@@ -25,6 +25,7 @@ object MirrorAudio {
     const val PERMISSION = "Android asks to record audio for this. It’s only for what your phone plays, never the microphone."
     const val SHARING = "The TV plays what your phone plays. Some apps may prevent audio sharing."
     const val PAUSED = "Your phone’s audio isn’t sent to the TV right now."
+    const val WAITING = "The TV plays it again when it shows your screen."
     const val TV_FAILED = "The TV can’t play the audio right now. It still shows the picture."
 
     fun availability(sdk: Int, recordAudioGranted: Boolean): AudioAvailability = when {
@@ -50,12 +51,14 @@ object MirrorAudio {
 
     /**
      * [included]: null outside a session, else whether the session carries audio ([note] says why
-     * not). [tvAudio] is the TV's own report (`mirror.audio` in the snapshot).
+     * not). [tvAudio] is the TV's own report (`mirror.audio` in the snapshot). [waiting]: the TV
+     * shows something else for now.
      */
-    fun switch(sdk: Int, wanted: Boolean, tvPlays: Boolean?, included: Boolean? = null, note: String? = null, tvAudio: String? = null): Switch = when {
+    fun switch(sdk: Int, wanted: Boolean, tvPlays: Boolean?, included: Boolean? = null, note: String? = null, tvAudio: String? = null, waiting: Boolean = false): Switch = when {
         included == false -> Switch(checked = false, enabled = false, text = note ?: OFF_AT_START)
         included == true -> Switch(wanted, enabled = true, text = when {
             !wanted -> PAUSED
+            waiting -> WAITING
             tvAudio == "unavailable" -> TV_FAILED
             else -> SHARING
         })

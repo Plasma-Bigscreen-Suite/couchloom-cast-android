@@ -75,6 +75,7 @@ class FakeMirrorTransport : MirrorTransport {
     override fun applyAnswer(sdp: String) { calls += "answer $sdp" }
     override fun addCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) { calls += "candidate $candidate $sdpMid $sdpMLineIndex" }
     override fun resize(width: Int, height: Int) { calls += "resize ${width}x$height" }
+    override fun rest(on: Boolean) { calls += "rest $on" }
     override fun setFloor(kbps: Int) { calls += "floor $kbps" }
     override fun stats(result: (List<MirrorStat>) -> Unit) { stats?.let { result(it()) } }
     override fun stop() { calls += "stop" }

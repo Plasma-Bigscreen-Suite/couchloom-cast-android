@@ -28,6 +28,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
@@ -260,6 +262,27 @@ class ReceiverFlowTest {
         onMain { c.mirrorPhase(MirrorUi.Phase.LIVE, mirrorId = session.id); c.showMirrorDetails(true); c.mirrorTvStats() }
         eventually("the TV's numbers") { ui.mirror.tvStats?.video?.presentedFps == 29.8 }
         assertEquals(null, ui.mirror.tvStats!!.video!!.jitter)
+    }
+
+    /** The request, then the TV's word on the wire, over a break of the control connection too. */
+    @Test fun aMirrorWaitsWhileTheTvShowsSomethingElse() {
+        tv.mirrorCapabilities = buildJsonObject { put("audio", true); put("background", true) }
+        trusted()
+        onMain { c.acquire("mirror") }
+        val id = runBlocking(main) { c.mirrorCreate(hardwareH264) }!!.id
+        assertEquals("true", tv.mirrorRequests.single()["background"]!!.jsonPrimitive.content)
+        val heard = CopyOnWriteArrayList<Boolean>()
+        c.mirrorWaits(id).onEach { heard += it }.launchIn(scope)
+        tv.showMirror(id, background = false)
+        eventually("shown") { heard == listOf(false) }
+        tv.showMirror(id, background = true)
+        eventually("waiting") { heard == listOf(false, true) }
+        tv.dropSockets()
+        eventually("the break") { ui.connection is Connection.Offline }
+        eventually("the way back") { ui.connection == Connection.Online }
+        assertEquals("the same word twice is no news", listOf(false, true), heard)
+        tv.showMirror(id, background = false)
+        eventually("shown again") { heard == listOf(false, true, false) }
     }
 
     @Test fun aMirrorIsFollowedInTheTvsState() {

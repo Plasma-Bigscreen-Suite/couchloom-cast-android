@@ -146,8 +146,8 @@ class FakeReceiver : AutoCloseable {
     }
 
     /** The TV's `mirror` block, null once the mirror ended; the phone hears of it unless its link is down. */
-    @Synchronized fun showMirror(id: String?) {
-        val block: JsonElement = id?.let { buildJsonObject { put("mirror_id", it); put("sender", JsonNull); put("kind", "webrtc"); put("state", "live"); put("width", 1080); put("height", 2400) } } ?: JsonNull
+    @Synchronized fun showMirror(id: String?, background: Boolean? = null) {
+        val block: JsonElement = id?.let { buildJsonObject { put("mirror_id", it); put("sender", JsonNull); put("kind", "webrtc"); put("state", "live"); put("width", 1080); put("height", 2400); background?.let { put("background", it) } } } ?: JsonNull
         snapshot = JsonObject(snapshot + ("mirror" to block))
         emit("mirror", block)
     }
@@ -275,7 +275,7 @@ class FakeReceiver : AutoCloseable {
     private fun mirror(b: JsonObject): MockResponse {
         mirrorRequests += b
         val known = if (mirrorCapabilities == null) setOf("command_id") else setOf("command_id", "profile", "audio") +
-            (if (mirrorCapabilities?.get("sound_ahead")?.jsonPrimitive?.content == "true") setOf("sound_ahead") else emptySet())
+            listOf("sound_ahead", "background").filter { mirrorCapabilities?.get(it)?.jsonPrimitive?.content == "true" }
         val unknown = b.keys - known
         if (unknown.isNotEmpty()) return error(400, "invalid_request", "unknown keys: ${unknown.joinToString()}")
         mirrorRefusal?.let { (http, code, message) -> return error(http, code, message) }

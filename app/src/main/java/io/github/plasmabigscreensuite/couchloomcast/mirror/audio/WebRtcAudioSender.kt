@@ -8,6 +8,7 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
 import org.webrtc.audio.AudioDeviceModule
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -28,6 +29,7 @@ class WebRtcAudioSender(
     private var source: AudioSource? = null
     private var track: AudioTrack? = null
     private var peer: PeerConnection? = null
+    private var sender: RtpSender? = null
     private var enabled = true
     @Volatile private var stopped = false
 
@@ -48,6 +50,7 @@ class WebRtcAudioSender(
         // The same stream id as the picture's track, so the TV keeps the two in step.
         val transceiver = peer.addTransceiver(t, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf(streamId)))
         transceiver.setCodecPreferences(factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO).codecs.filter { it.name.equals("opus", ignoreCase = true) })
+        sender = transceiver.sender
         setEnabled(enabled)
     }
 
@@ -60,11 +63,21 @@ class WebRtcAudioSender(
     }
 
     /**
+     * Without an active encoding libwebrtc ends its recording as in [stop]; with one it starts a new
+     * recording. `PeerConnection.setAudioRecording` would not do: it does not start again once stopped.
+     */
+    override fun rest(on: Boolean) {
+        val s = sender ?: return
+        s.parameters = s.parameters.apply { encodings.forEach { it.active = !on } }
+    }
+
+    /**
      * First no new records, then libwebrtc ends its recording: it tells its thread to stop, waits
      * for it and releases the record, all before [PeerConnection.setAudioRecording] returns.
      */
     override fun stop() {
         stopped = true
+        sender = null
         capture.stop()
         peer?.setAudioRecording(false); peer = null
     }

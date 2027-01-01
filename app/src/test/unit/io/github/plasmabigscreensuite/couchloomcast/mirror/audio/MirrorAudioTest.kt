@@ -46,6 +46,9 @@ class MirrorAudioTest {
         assertEquals(Switch(true, true, MirrorAudio.SHARING), MirrorAudio.switch(34, true, true, included = true, tvAudio = "playing"))
         assertEquals(Switch(true, true, MirrorAudio.TV_FAILED), MirrorAudio.switch(34, true, true, included = true, tvAudio = "unavailable"))
         assertEquals(Switch(false, true, MirrorAudio.PAUSED), MirrorAudio.switch(34, false, true, included = true))
+        assertEquals(Switch(true, true, MirrorAudio.WAITING), MirrorAudio.switch(34, true, true, included = true, tvAudio = "off", waiting = true))
+        assertEquals("off stays off", Switch(false, true, MirrorAudio.PAUSED), MirrorAudio.switch(34, false, true, included = true, waiting = true))
+        assertEquals("no sound to come back", Switch(false, false, MirrorAudio.REFUSED), MirrorAudio.switch(34, true, true, included = false, note = MirrorAudio.REFUSED, waiting = true))
         assertEquals(Switch(false, false, MirrorAudio.REFUSED), MirrorAudio.switch(34, true, true, included = false, note = MirrorAudio.REFUSED))
         assertEquals(Switch(false, false, MirrorAudio.OFF_AT_START), MirrorAudio.switch(34, true, true, included = false))
     }

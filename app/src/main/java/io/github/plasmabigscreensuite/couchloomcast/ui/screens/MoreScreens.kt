@@ -411,6 +411,8 @@ fun MirrorScreen(
     tvName: String,
     phase: String,
     message: String?,
+    /** Live, while the TV shows something else. */
+    waiting: Boolean = false,
     onContinue: () -> Unit = {},
     onStop: () -> Unit = {},
     onClose: () -> Unit = {},
@@ -433,11 +435,12 @@ fun MirrorScreen(
         Spacer(Modifier.height(26.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { HeroIcon(Icons.Outlined.ScreenShare) }
         Spacer(Modifier.height(30.dp))
-        Text(when (phase) { "live" -> "Mirroring to $tvName"; "connecting" -> "Connecting to $tvName…"; else -> "Mirror to $tvName" },
+        Text(when (phase) { "live" -> if (waiting) "Waiting for $tvName" else "Mirroring to $tvName"; "connecting" -> "Connecting to $tvName…"; else -> "Mirror to $tvName" },
             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 27.sp), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
                 .semantics { liveRegion = LiveRegionMode.Polite })
         Spacer(Modifier.height(14.dp))
-        Text("Your phone screen will be visible to everyone watching the TV.", style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary,
+        Text(if (waiting) "The TV is showing something else. Your screen comes back when Couchloom Cast is open on the TV again."
+            else "Your phone screen will be visible to everyone watching the TV.", style = MaterialTheme.typography.bodyLarge, color = Cc.Secondary,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp))
         if (message != null) {
             Spacer(Modifier.height(14.dp))
@@ -463,7 +466,7 @@ fun MirrorScreen(
         }
         if (phase == "live") {
             Spacer(Modifier.height(16.dp))
-            MirrorDetailsPanel(detailsOpen, details, onDetails)
+            MirrorDetailsPanel(detailsOpen, details, waiting, onDetails)
         }
         Spacer(Modifier.height(30.dp))
         Text("Some apps block screen sharing or audio.", style = MaterialTheme.typography.bodyMedium, color = Cc.Secondary,
