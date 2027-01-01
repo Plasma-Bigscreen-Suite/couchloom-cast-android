@@ -161,6 +161,12 @@ class FakeReceiver : AutoCloseable {
     /** The TV's side gives up on every events socket (going away), as when the link has failed. */
     fun dropSockets() { sockets.forEach { it.close(1001, "going away") }; sockets.clear() }
 
+    /** The receiver starts again, as after an update: a new session whose revisions begin anew, with the queue it kept. */
+    @Synchronized fun restart() {
+        snapshot = JsonObject(snapshot + mapOf("session_id" to JsonPrimitive("s-restarted"), "revision" to JsonPrimitive(1)))
+        dropSockets()
+    }
+
     /** Someone else reorders the queue; the phone hears nothing until it asks. */
     @Synchronized fun reverseQueueQuietly() {
         val q = snapshot["queue"]!!.jsonObject

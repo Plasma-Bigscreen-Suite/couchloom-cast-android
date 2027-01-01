@@ -578,6 +578,60 @@ class AppControllerTest {
         assertFalse(api.called("queueMove"))
     }
 
+    /** The TV's receiver started again: a new session, whose revisions begin anew. */
+    private fun FakeReceiverApi.restarted(vararg ids: String) {
+        snapshot = snapshot.copy(sessionId = "s-restarted", revision = 3, queue = Queue(ids.map(::item), revision = 3))
+    }
+
+    @Test fun theQueueFollowsATvThatStartedAgain() = runTest {
+        val api = FakeReceiverApi()
+        val h = h(api)
+        h.online()
+        api.restarted("a", "b"); api.drop(); advanceTimeBy(1_001); runCurrent()
+        assertEquals(Connection.Online, h.ui.connection)
+        assertEquals(listOf("a", "b"), h.ui.queue!!.items.map { it.itemId })
+        // And what is queued from then on.
+        api.emit(ev(h.ui.snapshot!!, "queue", WireJson.encodeToJsonElement(Queue.serializer(), Queue(listOf(item("b"), item("a"), item("c")))))); runCurrent()
+        assertEquals(listOf("b", "a", "c"), h.ui.queue!!.items.map { it.itemId })
+        h.c.moveDown("b"); runCurrent()
+        assertTrue("a move names the new revision", api.calls.last { it.startsWith("queueMove") }.endsWith(" 4"))
+    }
+
+    @Test fun aMoveFromBeforeTheTvStartedAgainIsOver() = runTest {
+        val api = FakeReceiverApi(); queued(api, "a", "b")
+        val h = h(api)
+        h.online()
+        h.c.moveDown("a"); runCurrent()
+        assertTrue(h.ui.queue!!.isPending)
+        api.restarted("a", "b"); api.drop(); advanceTimeBy(1_001); runCurrent()
+        assertFalse(h.ui.queue!!.isPending)
+        assertEquals(listOf("a", "b"), h.ui.queue!!.items.map { it.itemId })
+    }
+
+    @Test fun olderNewsOfTheSameSessionStaysOut() = runTest {
+        val api = FakeReceiverApi(); queued(api, "a", "b")
+        val h = h(api)
+        h.online()
+        api.snapshot = api.snapshot.copy(revision = api.snapshot.revision - 1, queue = Queue(listOf(item("old"))))
+        api.drop(); advanceTimeBy(1_001); runCurrent()
+        assertEquals(listOf("a", "b"), h.ui.queue!!.items.map { it.itemId })
+    }
+
+    /** The app was away meanwhile, so no connection broke under it. */
+    @Test fun aCastIsFollowedPastARestartOfTheTv() = runTest {
+        val h = h()
+        h.online()
+        previewAndWait(h)
+        h.c.send("ask"); runCurrent()
+        val id = h.ui.commands.single().commandId
+        h.api.emit(ev(h.ui.snapshot!!, "command", buildJsonObject { put("command_id", id); put("status", Status.OPENING) })); runCurrent()
+        h.c.release("app"); advanceTimeBy(15_001); runCurrent()
+        h.api.restarted()
+        h.api.onCommandStatus = { CommandResult(it, Status.FAILED, revision = 2) }
+        h.c.acquire("app"); runCurrent()
+        assertEquals(Status.FAILED, h.ui.commands.single().result!!.status)
+    }
+
     @Test fun staleRevisionAdoptsTheTvsQueue() = runTest {
         val api = FakeReceiverApi(); queued(api, "a", "b", "c")
         val h = h(api)
