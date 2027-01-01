@@ -2,6 +2,7 @@ package io.github.plasmabigscreensuite.couchloomcast.core
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -35,7 +36,7 @@ class SnapshotReaderTest {
     @Test fun wholeNumbersMayBeWrittenWithAFraction() {
         fun JsonElement.withFractions(): JsonElement = when (this) {
             is JsonObject -> JsonObject(mapValues { (k, v) -> if (k == "ref") v else v.withFractions() }) // a ref is kept as sent
-            is kotlinx.serialization.json.JsonArray -> kotlinx.serialization.json.JsonArray(map { it.withFractions() })
+            is JsonArray -> JsonArray(map { it.withFractions() })
             is JsonPrimitive -> if (!isString && content.toLongOrNull() != null) json("$content.0") else this
         }
         listOf("photos.json", "mirror.json", "household.json").forEach { name ->
@@ -72,6 +73,37 @@ class SnapshotReaderTest {
         assertTrue(s.history.isEmpty())
         assertEquals(listOf("mirror", "photos", "history").toSet(), skipped.toSet())
         assertTrue(s.nowPlaying != null && s.queue.items.isNotEmpty())
+    }
+
+    private val items = (device["queue"]!!.jsonObject["items"] as JsonArray)
+    private fun entry(id: String, vararg change: Pair<String, JsonElement>) = JsonObject(items.first().jsonObject + ("item_id" to JsonPrimitive(id)) + change)
+    private fun queue(vararg entries: JsonElement) = "queue" to JsonObject(device["queue"]!!.jsonObject + ("items" to JsonArray(entries.toList())))
+
+    @Test fun anUnreadableQueueEntryIsSkippedAndTheRestCannotBeEdited() {
+        val q = read(queue(entry("a"), entry("b", "media" to json("7")), entry("c"))).queue
+        assertEquals(listOf("a", "c"), q.items.map { it.itemId })
+        assertEquals("Coast by Rail", q.items.first().media.title)
+        assertTrue("the person can't see what an edit would pass", q.items.all { it.can.isEmpty() })
+        assertEquals(1, q.contributors)
+        assertEquals(listOf("queue"), skipped)
+    }
+
+    @Test fun aReadableQueueStaysEditable() {
+        assertEquals(listOf("move", "remove"), read(queue(entry("a"))).queue.items.single().can)
+        // Every entry was read; only how many people added them wasn't.
+        val odd = read("queue" to JsonObject(device["queue"]!!.jsonObject + ("contributors" to json("{}")))).queue
+        assertEquals(listOf("move", "remove"), odd.items.single().can)
+    }
+
+    @Test fun unreadableRequestsTransfersAndHistoryRowsAreSkipped() {
+        val s = read(
+            "requests" to json("""[{"request_id":"r-1"},{"request_id":{}},{"request_id":"r-3"}]"""),
+            "transfers" to json("""[{"name":"no id"},{"transfer_id":"t-2"}]"""),
+            "history" to json("""[{"history_id":"h-1","at":"2026-12-21T20:47:00Z"},7]"""))
+        assertEquals(listOf("r-1", "r-3"), s.requests.map { it.requestId })
+        assertEquals(listOf("t-2"), s.transfers.map { it.transferId })
+        assertEquals(listOf("h-1"), s.history.map { it.historyId })
+        assertEquals(setOf("requests", "transfers", "history"), skipped.toSet())
     }
 
     @Test fun withoutTheEssentialsThereIsNoState() {

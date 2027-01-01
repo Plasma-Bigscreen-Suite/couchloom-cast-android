@@ -28,6 +28,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.PairingState
 import io.github.plasmabigscreensuite.couchloomcast.core.PendingShare
 import io.github.plasmabigscreensuite.couchloomcast.core.Pin
 import io.github.plasmabigscreensuite.couchloomcast.core.QuickShare
+import io.github.plasmabigscreensuite.couchloomcast.core.Queue
 import io.github.plasmabigscreensuite.couchloomcast.core.QueueOps
 import io.github.plasmabigscreensuite.couchloomcast.core.QueueView
 import io.github.plasmabigscreensuite.couchloomcast.core.Reconciliation
@@ -283,8 +284,10 @@ class AppController(
         loadHistory()
     }
 
-    private fun setSnapshot(s: Snapshot) {
+    private fun setSnapshot(sent: Snapshot) {
         _ui.update { u ->
+            // A queue this app can't read isn't an empty one: the last known stays, without edits.
+            val s = if (!sent.queue.unread) sent else sent.copy(queue = (u.snapshot?.queue ?: Queue()).copy(items = QueueOps.locked(u.queue?.server.orEmpty())))
             val q = u.queue?.onServer(s.queue.items, s.revision) ?: QueueView(s.queue.items, s.revision)
             u.copy(snapshot = s, queue = q)
         }
@@ -703,9 +706,14 @@ class AppController(
                 if (e.code == "stale_revision") {
                     // The TV's latest order wins; it comes with the revision it belongs to.
                     val stale = e.staleRevision()
-                    val latest = stale?.queue ?: runCatching { a.state().queue }.getOrNull()
-                    val rev = stale?.revision ?: stale?.queue?.revision
-                    _ui.update { u -> u.copy(queue = u.queue?.conflicted(latest?.items ?: u.queue.server, rev ?: u.queue.revision)) }
+                    val fresh = if (stale == null) runCatching { a.state() }.getOrNull() else null
+                    val latest = stale?.queue ?: fresh?.queue
+                    val rev = stale?.revision ?: fresh?.revision
+                    _ui.update { u ->
+                        val known = u.queue?.server.orEmpty()
+                        val items = if (latest?.unread == true) QueueOps.locked(known) else latest?.items ?: known
+                        u.copy(queue = u.queue?.conflicted(items, rev ?: u.queue.revision))
+                    }
                 } else _ui.update { u -> u.copy(queue = u.queue?.failed(e.message)) }
             } catch (e: IOException) {
                 _ui.update { u -> u.copy(queue = u.queue?.failed("Couldn’t reach the TV. Nothing changed.")) }

@@ -4,6 +4,7 @@ import io.github.plasmabigscreensuite.couchloomcast.core.CommandBody
 import io.github.plasmabigscreensuite.couchloomcast.core.CommandResult
 import io.github.plasmabigscreensuite.couchloomcast.core.ErrorEnvelope
 import io.github.plasmabigscreensuite.couchloomcast.core.HistoryResponse
+import io.github.plasmabigscreensuite.couchloomcast.core.HistoryRow
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumDetail
 import io.github.plasmabigscreensuite.couchloomcast.core.ImmichAlbumSummary
 import io.github.plasmabigscreensuite.couchloomcast.core.InfoResponse
@@ -233,7 +234,13 @@ class CastApi(val endpoint: Endpoint, onPinSeen: (String) -> Unit = {}, private 
     override suspend fun mirrorStop(id: String) { delete("/api/v1/mirror/${seg(id)}") }
 
     // History
-    override suspend fun history(): HistoryResponse = get("/api/v1/history", repeatable = true).to()
+    override suspend fun history(): HistoryResponse {
+        val el = get("/api/v1/history", repeatable = true)
+        val rows = (el as? JsonObject)?.get("items") as? JsonArray ?: return el.to()
+        val items = listFrom<HistoryRow>(rows, "items")
+        if (items.size < rows.size) log("history: an entry can’t be read")
+        return JsonObject(el - "items").to<HistoryResponse>().copy(items = items)
+    }
     override suspend fun historyDelete(id: String) { delete("/api/v1/history/${seg(id)}") }
     override suspend fun historyClear() { delete("/api/v1/history") }
 
